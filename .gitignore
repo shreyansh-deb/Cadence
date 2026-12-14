@@ -1,0 +1,30 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Local environment & SDK paths
+local.properties
+
+# Keystores & secrets
+keystore.properties
+*.jks
+*.keystore
+
+# Android Studio / IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+
+# Generated build APKs (distributed via GitHub Releases)
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Temp & logs
+captures/
+*.log

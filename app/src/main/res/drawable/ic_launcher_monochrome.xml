@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome 8-lobe scalloped silhouette with cut-out droplet (Material You themed icons) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,27 C58.6,27 61.5,30.1 64.4,31.9 C67.5,30.1 71.7,31.2 74.2,33.8 C76.8,36.3 77.9,40.5 76.1,43.6 C77.9,46.5 81.0,49.4 81.0,54 C81.0,58.6 77.9,61.5 76.1,64.4 C77.9,67.5 76.8,71.7 74.2,74.2 C71.7,76.8 67.5,77.9 64.4,76.1 C61.5,77.9 58.6,81.0 54,81.0 C49.4,81.0 46.5,77.9 43.6,76.1 C40.5,77.9 36.3,76.8 33.8,74.2 C31.2,71.7 30.1,67.5 31.9,64.4 C30.1,61.5 27.0,58.6 27.0,54 C27.0,49.4 30.1,46.5 31.9,43.6 C30.1,40.5 31.2,36.3 33.8,33.8 C36.3,31.2 40.5,30.1 43.6,31.9 C46.5,30.1 49.4,27 54,27 Z M54,39.5 C54,39.5 64.0,51.2 64.0,58.0 C64.0,63.6 59.5,68.0 54,68.0 C48.5,68.0 44.0,63.6 44.0,58.0 C44.0,51.2 54,39.5 54,39.5 Z" />
+    <path
+        android:pathData="M47.0,57.5 C49.3,53.6 51.7,53.6 54.0,57.5 C56.3,61.4 58.7,61.4 61.0,57.5"
+        android:strokeWidth="2.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

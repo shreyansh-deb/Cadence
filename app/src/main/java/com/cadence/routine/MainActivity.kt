@@ -1,0 +1,1134 @@
+package com.cadence.routine
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cadence.routine.core.alarm.AlarmNotificationHelper
+import com.cadence.routine.core.alarm.CadenceAlarmService
+import com.cadence.routine.core.designsystem.CadenceTheme
+import com.cadence.routine.core.designsystem.LocalCadenceColors
+import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
+import com.cadence.routine.core.designsystem.LocalCadenceMotion
+import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
+import com.cadence.routine.core.designsystem.components.CadenceTab
+import com.cadence.routine.core.designsystem.components.ExpressiveSnackbarHost
+import com.cadence.routine.core.designsystem.components.FloatingAdaptiveDock
+import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
+import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
+import com.cadence.routine.core.designsystem.components.tactilePressScale
+import com.cadence.routine.core.rewards.EasterEggDetector
+import com.cadence.routine.core.rewards.EasterEggId
+import com.cadence.routine.core.rewards.StreakAndRewardsEngine
+import com.cadence.routine.core.shield.ShieldBlockDecision
+import com.cadence.routine.data.local.FrequencyType
+import com.cadence.routine.data.local.HabitEntity
+import com.cadence.routine.data.local.HabitIconKey
+import com.cadence.routine.data.local.HabitLogEntity
+import com.cadence.routine.data.local.entity.ShieldRuleType
+import com.cadence.routine.data.preferences.GlassStyle
+import com.cadence.routine.data.preferences.PerformanceMode
+import com.cadence.routine.data.preferences.UserPreferences
+import com.cadence.routine.di.AppContainer
+import com.cadence.routine.feature.onboarding.OnboardingScreen
+import com.cadence.routine.feature.onboarding.OnboardingViewModel
+import com.cadence.routine.feature.rewards.RewardsSheet
+import com.cadence.routine.feature.routines.AddEditHabitSheet
+import com.cadence.routine.feature.routines.RoutinesScreen
+import com.cadence.routine.feature.settings.SettingsScreen
+import com.cadence.routine.feature.shields.ShieldBlockActivity
+import com.cadence.routine.feature.shields.ShieldsScreen
+import com.cadence.routine.feature.today.TodayScreen
+import com.cadence.routine.feature.widget.HydrationGlanceWidget
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+
+class MainActivity : ComponentActivity() {
+
+    private var requestedTabFromIntent by mutableStateOf<CadenceTab?>(null)
+    private var requestedLinkedHabitId by mutableStateOf<Long?>(null)
+    private var intentDispatchNonce by mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        consumeNavigationIntent(intent)
+
+        val container = (application as CadenceApplication).container
+        var isPrefsReady = false
+        splashScreen.setKeepOnScreenCondition { !isPrefsReady }
+
+        setContent {
+            val prefs by container.userPreferencesRepository.userPreferencesFlow
+                .collectAsStateWithLifecycle(initialValue = null)
+            isPrefsReady = prefs != null
+
+            val resolvedPrefs = prefs
+            val activity = LocalContext.current as? Activity
+            LaunchedEffect(resolvedPrefs?.performanceMode) {
+                val mode = resolvedPrefs?.performanceMode ?: return@LaunchedEffect
+                activity?.applyPreferredRefreshRate(mode)
+            }
+
+            if (resolvedPrefs == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            } else {
+                CadenceTheme(
+                    themeMode = resolvedPrefs.themeMode,
+                    accentPalette = resolvedPrefs.accentPalette,
+                    useDynamicColor = resolvedPrefs.useDynamicColor,
+                    appFont = resolvedPrefs.appFont,
+                    glassStyle = resolvedPrefs.glassStyle,
+                    fontScale = resolvedPrefs.fontScale,
+                    performanceMode = resolvedPrefs.performanceMode,
+                    disableAnimations = resolvedPrefs.disableAnimations,
+                ) {
+                    CadenceRootApp(
+                        preferences = resolvedPrefs,
+                        container = container,
+                        requestedTabFromIntent = requestedTabFromIntent,
+                        requestedLinkedHabitId = requestedLinkedHabitId,
+                        intentDispatchNonce = intentDispatchNonce,
+                        onClearIntentRoute = {
+                            requestedTabFromIntent = null
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeNavigationIntent(intent)
+    }
+
+    private fun consumeNavigationIntent(intent: Intent?) {
+        val rawTab = intent?.getStringExtra(EXTRA_OPEN_TAB)
+        val parsedTab = when (rawTab) {
+            "TODAY" -> CadenceTab.TODAY
+            "ROUTINES" -> CadenceTab.ROUTINES
+            "SHIELDS" -> CadenceTab.SHIELDS
+            "SETTINGS" -> CadenceTab.SETTINGS
+            else -> null
+        }
+        val habitId = intent?.getLongExtra(EXTRA_LINKED_HABIT_ID, -1L)?.takeIf { it > 0L }
+        if (parsedTab != null || habitId != null) {
+            requestedTabFromIntent = parsedTab ?: CadenceTab.TODAY
+            requestedLinkedHabitId = habitId
+            intentDispatchNonce++
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_LINKED_HABIT_ID = "extra_linked_habit_id"
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun Activity.applyPreferredRefreshRate(performanceMode: PerformanceMode) {
+    runCatching {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            windowManager.defaultDisplay
+        } ?: return
+
+        val currentMode = activeDisplay.mode
+        val targetModeId = if (performanceMode == PerformanceMode.LITE) {
+            0
+        } else {
+            activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?.modeId ?: 0
+        }
+
+        if (window.attributes.preferredDisplayModeId != targetModeId) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = targetModeId
+            }
+        }
+    }
+}
+
+@Composable
+private fun CadenceRootApp(
+    preferences: UserPreferences,
+    container: AppContainer,
+    requestedTabFromIntent: CadenceTab? = null,
+    requestedLinkedHabitId: Long? = null,
+    intentDispatchNonce: Int = 0,
+    onClearIntentRoute: () -> Unit = {},
+) {
+    val colors = LocalCadenceColors.current
+    val motion = LocalCadenceMotion.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val prefsRepo = container.userPreferencesRepository
+    val cadenceRepo = container.cadenceRepository
+    val alarmScheduler = container.habitAlarmScheduler
+    val appsRepo = container.installedAppsRepository
+    val shieldController = container.shieldServiceController
+    val soundEngine = container.soundEngine
+    val hapticsEngine = container.hapticsEngine
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var currentDate by remember { mutableStateOf(LocalDate.now()) }
+    var highlightedHabitId by remember { mutableStateOf<Long?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowDate = LocalDate.now()
+                if (nowDate != currentDate) {
+                    currentDate = nowDate
+                    scope.launch {
+                        alarmScheduler.rescheduleAllActiveHabits()
+                        HydrationGlanceWidget.refreshAll(appContext)
+                    }
+                }
+                scope.launch { shieldController.reconcile() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(currentDate) {
+        val now = LocalDateTime.now()
+        val nextMidnight = currentDate.plusDays(1).atStartOfDay()
+        val msUntilMidnight = ChronoUnit.MILLIS.between(now, nextMidnight).coerceAtLeast(1_000L)
+        delay(msUntilMidnight + 250L)
+        val rolledDate = LocalDate.now()
+        if (rolledDate != currentDate) {
+            currentDate = rolledDate
+            alarmScheduler.rescheduleAllActiveHabits()
+            HydrationGlanceWidget.refreshAll(appContext)
+        }
+    }
+
+    val todayHabitsFlow = remember(currentDate) {
+        cadenceRepo.observeTodayHabits(currentDate)
+    }
+    val todayHabits by todayHabitsFlow
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val allHabits by cadenceRepo.observeAllHabits()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val allLogs by cadenceRepo.observeAllLogs()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val shields by cadenceRepo.observeShields()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val todayLogs by remember(currentDate) {
+        container.database.cadenceDao().observeLogsForDate(currentDate.toString())
+    }.collectAsStateWithLifecycle(initialValue = emptyList<HabitLogEntity>())
+    val todayLogsByHabitId = remember(todayLogs) { todayLogs.associateBy { it.habitId } }
+
+    val rewardsSummary = remember(
+        allHabits,
+        allLogs,
+        currentDate,
+        preferences.unlockedMilestones,
+        preferences.unlockedEasterEggs,
+        preferences.shieldKeeperEarned,
+    ) {
+        StreakAndRewardsEngine.computeSummary(
+            habits = allHabits,
+            logs = allLogs,
+            today = currentDate,
+            persistedMilestoneKeys = preferences.unlockedMilestones,
+            persistedEasterEggKeys = preferences.unlockedEasterEggs,
+            shieldKeeperEarned = preferences.shieldKeeperEarned,
+        )
+    }
+
+    LaunchedEffect(rewardsSummary.unlockedMilestones) {
+        val currentKeys = rewardsSummary.unlockedMilestones.map { it.name }.toSet()
+        val missing = currentKeys - preferences.unlockedMilestones
+        if (missing.isNotEmpty()) {
+            prefsRepo.recordRewardProgress(
+                milestoneIds = missing,
+                dateKey = currentDate.toString(),
+            )
+        }
+    }
+
+    var selectedTab by rememberSaveable { mutableStateOf(CadenceTab.TODAY) }
+    var snackbarData by remember { mutableStateOf<CadenceSnackbarData?>(null) }
+    var showHabitSheet by remember { mutableStateOf(false) }
+    var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
+    var isChildSheetOpen by remember { mutableStateOf(false) }
+    var showRewardsSheet by remember { mutableStateOf(false) }
+
+    suspend fun evaluateRewardsAfterCompletion(
+        habit: HabitEntity,
+        newCompletedCount: Int,
+        actionCompleted: Boolean,
+    ): EasterEggId? {
+        val dateKey = currentDate.toString()
+        val target = habit.targetCount.coerceAtLeast(1)
+        val isNowDone = if (habit.resolvedFrequency() == FrequencyType.INTERVAL) {
+            actionCompleted || newCompletedCount >= target
+        } else {
+            actionCompleted
+        }
+        val syntheticLog = HabitLogEntity(
+            habitId = habit.id,
+            dateKey = dateKey,
+            completedCount = newCompletedCount,
+            isCompleted = isNowDone,
+        )
+        val updatedLogs = allLogs.filterNot { it.habitId == habit.id && it.dateKey == dateKey } + syntheticLog
+        val postSummary = StreakAndRewardsEngine.computeSummary(
+            habits = allHabits,
+            logs = updatedLogs,
+            today = currentDate,
+            persistedMilestoneKeys = preferences.unlockedMilestones,
+            persistedEasterEggKeys = preferences.unlockedEasterEggs,
+            shieldKeeperEarned = preferences.shieldKeeperEarned,
+        )
+        val updatedTodayHabits = todayHabits.map { item ->
+            if (item.habit.id == habit.id) {
+                item.copy(completedCount = newCompletedCount, isCompleted = isNowDone)
+            } else {
+                item
+            }
+        }
+        val alreadyPoppedToday = preferences.easterEggDailyKeys.mapNotNull { entry ->
+            val parts = entry.split("@")
+            if (parts.size == 2 && parts[1] == dateKey) {
+                runCatching { EasterEggId.valueOf(parts[0]) }.getOrNull()
+            } else {
+                null
+            }
+        }.toSet()
+        val snoozedToday = "${habit.id}@$dateKey" in preferences.snoozedHabitTodayKeys
+        val eggResult = if (isNowDone || habit.resolvedFrequency() == FrequencyType.INTERVAL) {
+            EasterEggDetector.detectOnAction(
+                completedHabit = habit,
+                newCompletedCount = newCompletedCount,
+                todayHabitsAfterAction = updatedTodayHabits,
+                habitStreakAfterAction = postSummary.perHabitStreaks[habit.id] ?: 0,
+                nowDateTime = LocalDateTime.now(),
+                alreadyPoppedToday = alreadyPoppedToday,
+                snoozedToday = snoozedToday,
+            )
+        } else {
+            null
+        }
+        val shieldUnlockEarned = isNowDone && shields.any {
+            it.isActive && it.ruleType == ShieldRuleType.HABIT_GATED && it.linkedHabitId == habit.id
+        }
+        prefsRepo.recordRewardProgress(
+            milestoneIds = postSummary.unlockedMilestones.map { it.name }.toSet(),
+            easterEggIds = eggResult?.newlyTriggeredEggs?.map { it.name }?.toSet().orEmpty(),
+            dateKey = dateKey,
+            markShieldKeeper = shieldUnlockEarned,
+        )
+        return eggResult?.primaryToastEgg
+    }
+
+    LaunchedEffect(intentDispatchNonce) {
+        val targetTab = requestedTabFromIntent ?: return@LaunchedEffect
+        selectedTab = targetTab
+        highlightedHabitId = requestedLinkedHabitId
+        val linkedId = requestedLinkedHabitId
+        if (linkedId != null && linkedId > 0L) {
+            val matched = allHabits.firstOrNull { it.id == linkedId }
+            if (matched != null) {
+                snackbarData = CadenceSnackbarData(
+                    message = "Complete ${matched.title} to unlock shielded apps",
+                    icon = Icons.Rounded.Check,
+                )
+            }
+        }
+        onClearIntentRoute()
+    }
+
+    LaunchedEffect(highlightedHabitId) {
+        if (highlightedHabitId != null) {
+            delay(6_000L)
+            highlightedHabitId = null
+        }
+    }
+
+    LaunchedEffect(preferences.onboardingCompleted) {
+        if (!preferences.onboardingCompleted) {
+            isChildSheetOpen = false
+            showHabitSheet = false
+            showRewardsSheet = false
+        }
+    }
+
+    val isAnySheetOpen = showHabitSheet || isChildSheetOpen || showRewardsSheet
+    val backgroundBlurRadius by animateDpAsState(
+        targetValue = if (
+            isAnySheetOpen &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            preferences.performanceMode != PerformanceMode.LITE
+        ) {
+            14.dp
+        } else {
+            0.dp
+        },
+        animationSpec = tween(durationMillis = if (preferences.disableAnimations) 0 else 200),
+        label = "sheet_backdrop_blur",
+    )
+    val rootBlurModifier = if (backgroundBlurRadius > 0.dp) {
+        Modifier.blur(
+            radius = backgroundBlurRadius,
+            edgeTreatment = BlurredEdgeTreatment.Rectangle,
+        )
+    } else {
+        Modifier
+    }
+
+    // Hoist per-tab scroll states so returning to a tab restores scroll cleanly with zero jump
+    val todayListState = rememberLazyListState()
+    val routinesListState = rememberLazyListState()
+    val shieldsListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas),
+    ) {
+        AnimatedContent(
+            targetState = preferences.onboardingCompleted,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(rootBlurModifier),
+            transitionSpec = {
+                if (!motion.themeMorphEnabled) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (
+                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            )
+                        ) togetherWith fadeOut(tween(150, easing = LinearOutSlowInEasing))
+                }
+            },
+            label = "onboarding_root_transition",
+        ) { onboarded ->
+            if (!onboarded) {
+                val onboardingViewModel: OnboardingViewModel = viewModel(
+                    factory = OnboardingViewModel.factory(container),
+                )
+                OnboardingScreen(
+                    preferences = preferences,
+                    viewModel = onboardingViewModel,
+                    soundEngine = soundEngine,
+                    hapticsEngine = hapticsEngine,
+                    onSelectTheme = { mode ->
+                        scope.launch { prefsRepo.setThemeMode(mode) }
+                    },
+                    onSkipOnboarding = {
+                        selectedTab = CadenceTab.TODAY
+                        scope.launch {
+                            prefsRepo.completeOnboarding(showHydrationSpotlight = false)
+                        }
+                    },
+                    onCompleteOnboarding = { showSpotlight ->
+                        selectedTab = CadenceTab.TODAY
+                        scope.launch {
+                            prefsRepo.completeOnboarding(showHydrationSpotlight = showSpotlight)
+                            HydrationGlanceWidget.refreshAll(appContext)
+                        }
+                    },
+                )
+            } else {
+                val hazeState = remember { HazeState() }
+                CompositionLocalProvider(LocalCadenceHazeState provides hazeState) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                if (!motion.themeMorphEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    val enter = fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+                                            (it * 0.05f * direction).toInt()
+                                        } +
+                                        scaleIn(
+                                            initialScale = 0.975f,
+                                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        )
+                                    val exit = fadeOut(tween(110, easing = LinearOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) {
+                                            (-it * 0.03f * direction).toInt()
+                                        }
+                                    enter togetherWith exit
+                                }
+                            },
+                            label = "tab_shared_axis",
+                        ) { tab ->
+                            when (tab) {
+                                CadenceTab.TODAY -> TodayScreen(
+                                    themeMode = preferences.themeMode,
+                                    todayHabits = todayHabits,
+                                    totalSavedHabitsCount = allHabits.size,
+                                    hydrationUnitMl = preferences.hydrationUnitMl,
+                                    currentDate = currentDate,
+                                    showHydrationSpotlight = preferences.hydrationSpotlightVisible,
+                                    highlightedHabitId = highlightedHabitId,
+                                    onDismissHydrationSpotlight = {
+                                        scope.launch { prefsRepo.setHydrationSpotlightVisible(false) }
+                                    },
+                                    soundEngine = soundEngine,
+                                    rewardsSummary = rewardsSummary,
+                                    onOpenRewards = { showRewardsSheet = true },
+                                    listState = todayListState,
+                                    onCycleTheme = {
+                                        scope.launch { prefsRepo.cycleThemeMode() }
+                                    },
+                                    onIncrementIntervalHabit = { habit ->
+                                        scope.launch {
+                                            AlarmNotificationHelper.cancelNotification(appContext, habit.id)
+                                            CadenceAlarmService.stop(appContext)
+                                            val (prevCount, newCount) = cadenceRepo.incrementIntervalHabit(habit, date = currentDate)
+                                            alarmScheduler.scheduleHabit(habit)
+                                            HydrationGlanceWidget.refreshAll(appContext)
+                                            if (preferences.hydrationSpotlightVisible) {
+                                                prefsRepo.setHydrationSpotlightVisible(false)
+                                            }
+                                            val poppedEgg = evaluateRewardsAfterCompletion(
+                                                habit = habit,
+                                                newCompletedCount = newCount,
+                                                actionCompleted = newCount >= habit.targetCount.coerceAtLeast(1),
+                                            )
+                                            if (poppedEgg != null) {
+                                                soundEngine.playHabitComplete()
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "${poppedEgg.snackbarTitle} — ${poppedEgg.wittyMessage}",
+                                                    icon = Icons.Rounded.EmojiEvents,
+                                                )
+                                            } else {
+                                                val unitMl = preferences.hydrationUnitMl
+                                                val isWater = habit.resolvedIconKey() == HabitIconKey.WATER
+                                                val msg = if (isWater) {
+                                                    "Logged +$unitMl ml hydration (${newCount * unitMl} ml)"
+                                                } else {
+                                                    "${habit.title}: $newCount/${habit.targetCount}"
+                                                }
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = msg,
+                                                    actionLabel = "Undo",
+                                                    icon = Icons.Rounded.WaterDrop,
+                                                    onAction = {
+                                                        scope.launch {
+                                                            cadenceRepo.setHabitLogState(
+                                                                habitId = habit.id,
+                                                                completedCount = prevCount,
+                                                                isCompleted = prevCount >= habit.targetCount.coerceAtLeast(1),
+                                                                date = currentDate,
+                                                            )
+                                                            alarmScheduler.scheduleHabit(habit)
+                                                            HydrationGlanceWidget.refreshAll(appContext)
+                                                            soundEngine.playUndoOrDelete()
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDecrementIntervalHabit = { habit ->
+                                        scope.launch {
+                                            val (prevCount, newCount) = cadenceRepo.incrementIntervalHabit(habit, delta = -1, date = currentDate)
+                                            if (prevCount != newCount) {
+                                                alarmScheduler.scheduleHabit(habit)
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                val unitMl = preferences.hydrationUnitMl
+                                                val isWater = habit.resolvedIconKey() == HabitIconKey.WATER
+                                                val msg = if (isWater) {
+                                                    "Removed $unitMl ml hydration (${newCount * unitMl} ml)"
+                                                } else {
+                                                    "${habit.title}: $newCount/${habit.targetCount}"
+                                                }
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = msg,
+                                                    actionLabel = "Undo",
+                                                    icon = Icons.Rounded.WaterDrop,
+                                                    onAction = {
+                                                        scope.launch {
+                                                            cadenceRepo.setHabitLogState(
+                                                                habitId = habit.id,
+                                                                completedCount = prevCount,
+                                                                isCompleted = prevCount >= habit.targetCount.coerceAtLeast(1),
+                                                                date = currentDate,
+                                                            )
+                                                            alarmScheduler.scheduleHabit(habit)
+                                                            HydrationGlanceWidget.refreshAll(appContext)
+                                                            soundEngine.playHydrationDroplet()
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onResetIntervalHabit = { habit ->
+                                        val prevCount = todayHabits
+                                            .firstOrNull { it.habit.id == habit.id }
+                                            ?.completedCount ?: 0
+                                        if (prevCount > 0) {
+                                            scope.launch {
+                                                cadenceRepo.setHabitLogState(
+                                                    habitId = habit.id,
+                                                    completedCount = 0,
+                                                    isCompleted = false,
+                                                    date = currentDate,
+                                                )
+                                                alarmScheduler.scheduleHabit(habit)
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Reset ${habit.title}",
+                                                    actionLabel = "Undo",
+                                                    icon = Icons.Rounded.Refresh,
+                                                    onAction = {
+                                                        scope.launch {
+                                                            cadenceRepo.setHabitLogState(
+                                                                habitId = habit.id,
+                                                                completedCount = prevCount,
+                                                                isCompleted = prevCount >= habit.targetCount.coerceAtLeast(1),
+                                                                date = currentDate,
+                                                            )
+                                                            alarmScheduler.scheduleHabit(habit)
+                                                            HydrationGlanceWidget.refreshAll(appContext)
+                                                            soundEngine.playSoftTap()
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onToggleHabit = { habitWithLog ->
+                                        scope.launch {
+                                            AlarmNotificationHelper.cancelNotification(appContext, habitWithLog.habit.id)
+                                            CadenceAlarmService.stop(appContext)
+                                            val nowCompleted = cadenceRepo.toggleHabitCompletion(habitWithLog.habit, date = currentDate)
+                                            if (nowCompleted) {
+                                                alarmScheduler.cancelPendingSnooze(habitWithLog.habit.id)
+                                            }
+                                            alarmScheduler.scheduleHabit(habitWithLog.habit)
+                                            if (highlightedHabitId == habitWithLog.habit.id) {
+                                                highlightedHabitId = null
+                                            }
+                                            if (nowCompleted) {
+                                                val poppedEgg = evaluateRewardsAfterCompletion(
+                                                    habit = habitWithLog.habit,
+                                                    newCompletedCount = habitWithLog.habit.targetCount.coerceAtLeast(1),
+                                                    actionCompleted = true,
+                                                )
+                                                if (poppedEgg != null) {
+                                                    soundEngine.playHabitComplete()
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "${poppedEgg.snackbarTitle} — ${poppedEgg.wittyMessage}",
+                                                        icon = Icons.Rounded.EmojiEvents,
+                                                    )
+                                                } else {
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Completed ${habitWithLog.habit.title}",
+                                                        actionLabel = "Undo",
+                                                        icon = Icons.Rounded.Check,
+                                                        onAction = {
+                                                            scope.launch {
+                                                                cadenceRepo.setHabitLogState(
+                                                                    habitId = habitWithLog.habit.id,
+                                                                    completedCount = habitWithLog.completedCount,
+                                                                    isCompleted = habitWithLog.isCompleted,
+                                                                    date = currentDate,
+                                                                )
+                                                                alarmScheduler.scheduleHabit(habitWithLog.habit)
+                                                                soundEngine.playUndoOrDelete()
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onAddHabitClick = {
+                                        editingHabit = null
+                                        showHabitSheet = true
+                                    },
+                                    onSeedStarterRoutine = {
+                                        scope.launch {
+                                            cadenceRepo.seedStarterRoutineIfEmpty()
+                                            alarmScheduler.rescheduleAllActiveHabits()
+                                            HydrationGlanceWidget.refreshAll(appContext)
+                                        }
+                                    },
+                                    onShowSnackbar = { snackbar -> snackbarData = snackbar },
+                                )
+
+                                CadenceTab.ROUTINES -> RoutinesScreen(
+                                    habits = allHabits,
+                                    soundEngine = soundEngine,
+                                    listState = routinesListState,
+                                    onAddHabit = {
+                                        editingHabit = null
+                                        showHabitSheet = true
+                                    },
+                                    onEditHabit = { habit ->
+                                        editingHabit = habit
+                                        showHabitSheet = true
+                                    },
+                                    onToggleHabitActive = { habit, active ->
+                                        scope.launch {
+                                            cadenceRepo.setHabitActive(habit.id, active)
+                                            if (active) {
+                                                alarmScheduler.scheduleHabit(habit.copy(isActive = true))
+                                            } else {
+                                                alarmScheduler.cancelHabit(habit.id)
+                                                AlarmNotificationHelper.cancelNotification(appContext, habit.id)
+                                            }
+                                            HydrationGlanceWidget.refreshAll(appContext)
+                                        }
+                                    },
+                                    onDeleteHabit = { habit ->
+                                        scope.launch {
+                                            cadenceRepo.deleteHabit(habit.id)
+                                            alarmScheduler.cancelHabit(habit.id)
+                                            AlarmNotificationHelper.cancelNotification(appContext, habit.id)
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Removed ${habit.title}",
+                                                actionLabel = "Undo",
+                                                icon = Icons.Rounded.DeleteOutline,
+                                                onAction = {
+                                                    scope.launch {
+                                                        val restoredId = cadenceRepo.saveHabit(habit.copy(id = 0L))
+                                                        alarmScheduler.scheduleHabit(habit.copy(id = restoredId))
+                                                        soundEngine.playSoftTap()
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    },
+                                    onSeedStarterRoutine = {
+                                        scope.launch {
+                                            cadenceRepo.seedStarterRoutineIfEmpty()
+                                            alarmScheduler.rescheduleAllActiveHabits()
+                                            HydrationGlanceWidget.refreshAll(appContext)
+                                        }
+                                    },
+                                    onShowSnackbar = { snackbar -> snackbarData = snackbar },
+                                )
+
+                                CadenceTab.SHIELDS -> ShieldsScreen(
+                                    rules = shields,
+                                    habits = allHabits,
+                                    todayLogsByHabitId = todayLogsByHabitId,
+                                    installedAppsRepository = appsRepo,
+                                    soundEngine = soundEngine,
+                                    shieldsIntroDismissed = preferences.shieldsIntroDismissed,
+                                    onSetShieldsIntroDismissed = { dismissed ->
+                                        scope.launch { prefsRepo.setShieldsIntroDismissed(dismissed) }
+                                    },
+                                    listState = shieldsListState,
+                                    onSheetVisibilityChanged = { isChildSheetOpen = it },
+                                    onToggleRule = { rule, active ->
+                                        scope.launch {
+                                            cadenceRepo.setShieldActive(rule.id, active)
+                                            shieldController.reconcile()
+                                        }
+                                    },
+                                    onSaveRule = { rule ->
+                                        scope.launch {
+                                            cadenceRepo.saveShield(rule)
+                                            shieldController.reconcile()
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Saved ${rule.title}",
+                                                icon = Icons.Rounded.Check,
+                                            )
+                                        }
+                                    },
+                                    onDeleteRule = { rule ->
+                                        scope.launch {
+                                            cadenceRepo.deleteShield(rule.id)
+                                            shieldController.reconcile()
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Removed ${rule.title}",
+                                                actionLabel = "Undo",
+                                                icon = Icons.Rounded.DeleteOutline,
+                                                onAction = {
+                                                    scope.launch {
+                                                        cadenceRepo.saveShield(rule.copy(id = 0L))
+                                                        shieldController.reconcile()
+                                                        soundEngine.playSoftTap()
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    },
+                                    onSeedStarterShields = {
+                                        scope.launch {
+                                            cadenceRepo.seedStarterShieldsIfEmpty()
+                                            shieldController.reconcile()
+                                        }
+                                    },
+                                    onReconcileService = {
+                                        scope.launch { shieldController.reconcile() }
+                                    },
+                                    onPreviewRule = { rule ->
+                                        val firstPkg = rule.blockedPackages().firstOrNull().orEmpty()
+                                        val appLabel = if (firstPkg.isNotBlank()) {
+                                            appsRepo.getAppLabel(firstPkg)
+                                        } else {
+                                            "Sample App"
+                                        }
+                                        val linkedTitle = rule.linkedHabitId
+                                            ?.let { id -> allHabits.firstOrNull { it.id == id }?.title }
+                                        val reason = when (rule.ruleType) {
+                                            ShieldRuleType.SCHEDULED ->
+                                                "${rule.title} active until ${HabitEntity.formatMinutes(rule.endTimeMinutes)}"
+                                            ShieldRuleType.DAILY_LIMIT ->
+                                                "${rule.dailyLimitMinutes}m daily limit reached"
+                                            ShieldRuleType.HABIT_GATED ->
+                                                "Complete ${linkedTitle ?: "Linked Habit"} to unlock"
+                                        }
+                                        val decision = ShieldBlockDecision(
+                                            ruleId = rule.id,
+                                            ruleTitle = rule.title,
+                                            ruleType = rule.ruleType,
+                                            blockedPackage = firstPkg,
+                                            reasonSubtitle = reason,
+                                            linkedHabitId = rule.linkedHabitId,
+                                            linkedHabitTitle = linkedTitle,
+                                            gracePassesRemainingToday = rule.remainingGracePassesToday(currentDate.toString()),
+                                        )
+                                        context.startActivity(
+                                            ShieldBlockActivity.createIntent(
+                                                context = context,
+                                                decision = decision,
+                                                appLabel = appLabel,
+                                                isPreview = true,
+                                            ),
+                                        )
+                                    },
+                                    onShowSnackbar = { snackbar -> snackbarData = snackbar },
+                                )
+
+                                CadenceTab.SETTINGS -> SettingsScreen(
+                                    preferences = preferences,
+                                    soundEngine = soundEngine,
+                                    hapticsEngine = hapticsEngine,
+                                    rewardsSummary = rewardsSummary,
+                                    onOpenRewards = { showRewardsSheet = true },
+                                    listState = settingsListState,
+                                    onSheetVisibilityChanged = { isChildSheetOpen = it },
+                                    onCycleTheme = {
+                                        scope.launch { prefsRepo.cycleThemeMode() }
+                                    },
+                                    onSelectThemeMode = { mode ->
+                                        scope.launch { prefsRepo.setThemeMode(mode) }
+                                    },
+                                    onSelectAccentPalette = { palette ->
+                                        scope.launch { prefsRepo.setAccentPalette(palette) }
+                                    },
+                                    onToggleDynamicColor = { enabled ->
+                                        scope.launch { prefsRepo.setUseDynamicColor(enabled) }
+                                    },
+                                    onSelectAppFont = { font ->
+                                        scope.launch { prefsRepo.setAppFont(font) }
+                                    },
+                                    onSelectGlassStyle = { style ->
+                                        scope.launch { prefsRepo.setGlassStyle(style) }
+                                    },
+                                    onCycleGlassStyle = {
+                                        scope.launch { prefsRepo.cycleGlassStyle() }
+                                    },
+                                    onSelectDockStyle = { style ->
+                                        scope.launch { prefsRepo.setDockStyle(style) }
+                                    },
+                                    onChangeDockScale = { scale ->
+                                        scope.launch { prefsRepo.setDockScale(scale) }
+                                    },
+                                    onChangeFontScale = { scale ->
+                                        scope.launch { prefsRepo.setFontScale(scale) }
+                                    },
+                                    onToggleSound = { enabled ->
+                                        scope.launch { prefsRepo.setSoundEnabled(enabled) }
+                                    },
+                                    onChangeSoundVolume = { vol ->
+                                        soundEngine.soundVolume = vol
+                                        scope.launch { prefsRepo.setSoundVolume(vol) }
+                                    },
+                                    onSelectSoundProfile = { profile ->
+                                        scope.launch { prefsRepo.setSoundProfile(profile) }
+                                    },
+                                    onToggleHaptics = { enabled ->
+                                        scope.launch { prefsRepo.setHapticsEnabled(enabled) }
+                                    },
+                                    onSelectPerformanceMode = { mode ->
+                                        scope.launch { prefsRepo.setPerformanceMode(mode) }
+                                    },
+                                    onToggleDisableAnimations = { disabled ->
+                                        scope.launch { prefsRepo.setDisableAnimations(disabled) }
+                                    },
+                                    onReplayTutorial = {
+                                        snackbarData = null
+                                        scope.launch { prefsRepo.setOnboardingCompleted(false) }
+                                    },
+                                    onResetPreferences = {
+                                        scope.launch { prefsRepo.resetPreferences(keepOnboardingState = true) }
+                                    },
+                                    onShowSnackbar = { snackbar -> snackbarData = snackbar },
+                                )
+                            }
+                        }
+
+                        // Detached frosted/transparent glass + Action Button on Today & Routines
+                        if (selectedTab == CadenceTab.TODAY || selectedTab == CadenceTab.ROUTINES) {
+                            val glassStyle = LocalCadenceGlassStyle.current
+                            val fabInteraction = remember { MutableInteractionSource() }
+                            val fabLiftState = animateDpAsState(
+                                targetValue = if (snackbarData != null) 72.dp else 0.dp,
+                                animationSpec = motion.snappyDockSpring(),
+                                label = "fab_snackbar_dodge",
+                            )
+                            val fabBaseColor = if (colors.isDark) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color(0xFF4347C7)
+                            }
+                            val fabTint = when (glassStyle) {
+                                GlassStyle.SOLID -> fabBaseColor
+                                GlassStyle.FROSTED -> fabBaseColor.copy(alpha = 0.78f)
+                                GlassStyle.TRANSPARENT -> fabBaseColor.copy(alpha = 0.52f)
+                            }
+                            val fabContentTint = when {
+                                glassStyle == GlassStyle.TRANSPARENT -> MaterialTheme.colorScheme.onSurface
+                                colors.isDark -> MaterialTheme.colorScheme.onPrimary
+                                else -> Color.White
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .navigationBarsPadding()
+                                    .padding(end = 20.dp, bottom = 94.dp)
+                                    .graphicsLayer {
+                                        translationY = -fabLiftState.value.toPx()
+                                    }
+                                    .tactilePressScale(interactionSource = fabInteraction)
+                                    .size(56.dp)
+                                    .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                                    .cadenceGlassSurface(
+                                        shape = CircleShape,
+                                        solidColor = fabBaseColor,
+                                        tintOverride = fabTint,
+                                    )
+                                    .clickable(
+                                        interactionSource = fabInteraction,
+                                        indication = null,
+                                    ) {
+                                        soundEngine.playSoftTap()
+                                        editingHabit = null
+                                        showHabitSheet = true
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Add Habit",
+                                    tint = fabContentTint,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+
+                        // Detached Floating Snackbar + Adaptive Dock pinned at bottom
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            ExpressiveSnackbarHost(
+                                snackbarData = snackbarData,
+                                onDismiss = { snackbarData = null },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+
+                            FloatingAdaptiveDock(
+                                selectedTab = selectedTab,
+                                dockStyle = preferences.dockStyle,
+                                dockScale = preferences.dockScale,
+                                glassStyle = preferences.glassStyle,
+                                onTabSelected = { tab ->
+                                    if (tab != selectedTab) {
+                                        soundEngine.playTabSelect(tab.ordinal)
+                                        selectedTab = tab
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showHabitSheet) {
+        AddEditHabitSheet(
+            existingHabit = editingHabit,
+            hydrationUnitMl = preferences.hydrationUnitMl,
+            soundEngine = soundEngine,
+            onSave = { habit ->
+                scope.launch {
+                    val savedId = cadenceRepo.saveHabit(habit)
+                    val persisted = habit.copy(id = savedId)
+                    if (persisted.isActive) {
+                        alarmScheduler.scheduleHabit(persisted)
+                    } else {
+                        alarmScheduler.cancelHabit(savedId)
+                    }
+                    HydrationGlanceWidget.refreshAll(appContext)
+                    showHabitSheet = false
+                    editingHabit = null
+                    snackbarData = CadenceSnackbarData(
+                        message = "Saved ${habit.title}",
+                        icon = Icons.Rounded.Check,
+                    )
+                }
+            },
+            onDelete = { habit ->
+                scope.launch {
+                    cadenceRepo.deleteHabit(habit.id)
+                    alarmScheduler.cancelHabit(habit.id)
+                    AlarmNotificationHelper.cancelNotification(appContext, habit.id)
+                    HydrationGlanceWidget.refreshAll(appContext)
+                    showHabitSheet = false
+                    editingHabit = null
+                    snackbarData = CadenceSnackbarData(
+                        message = "Removed ${habit.title}",
+                        actionLabel = "Undo",
+                        icon = Icons.Rounded.DeleteOutline,
+                        onAction = {
+                            scope.launch {
+                                val restoredId = cadenceRepo.saveHabit(habit.copy(id = 0L))
+                                alarmScheduler.scheduleHabit(habit.copy(id = restoredId))
+                                HydrationGlanceWidget.refreshAll(appContext)
+                                soundEngine.playSoftTap()
+                            }
+                        },
+                    )
+                }
+            },
+            onTestReminder = { draftHabit ->
+                scope.launch {
+                    val savedId = cadenceRepo.saveHabit(draftHabit)
+                    val persisted = draftHabit.copy(id = savedId)
+                    if (persisted.isActive) {
+                        alarmScheduler.scheduleHabit(persisted)
+                    }
+                    alarmScheduler.scheduleTestTrigger(savedId, delaySeconds = 5)
+                    showHabitSheet = false
+                    editingHabit = null
+                    val tierLabel = persisted.resolvedStrictness().label
+                    snackbarData = CadenceSnackbarData(
+                        message = "Triggering $tierLabel in 5 seconds — lock your phone or switch apps to test",
+                        icon = Icons.Rounded.NotificationsActive,
+                    )
+                }
+            },
+            onDismiss = {
+                showHabitSheet = false
+                editingHabit = null
+            },
+        )
+    }
+
+    if (showRewardsSheet) {
+        RewardsSheet(
+            summary = rewardsSummary,
+            soundEngine = soundEngine,
+            onDismiss = { showRewardsSheet = false },
+        )
+    }
+}
