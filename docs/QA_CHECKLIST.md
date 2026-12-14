@@ -17,7 +17,8 @@ Use this checklist on a physical Android 12–15 device to verify every user flo
    - Adjust Active Window (`08:00` → `24:00`), choose a Glass Size (`250 ml`, `300 ml`, or `500 ml`), adjust Daily Glasses stepper (confirm live total ml readout updates cleanly), select Cadence (`60m` / `90m` / `2h`), and pick Strictness (`Gentle` / `Alarm` / `Lockdown`).
    - Tap **Save Hydration & Continue** → confirm completion chime plays and pager advances to Page 5.
 5. **Page 5 (Permissions Hub) & Spotlight Arrival:**
-   - Verify permission rows (`Notifications`, `Exact Alarms`, `Full-Screen Takeovers`, `Display Over Apps`, `Usage Access`) highlight matching permissions as `Suggested` for your chosen strictness.
+   - Verify permission rows (`Notifications`, `Exact Alarms`, `Full-Screen Takeovers`, `Display Over Apps`, `Usage Access`, `Unrestricted Battery`) render clean 1–2 line explanations and aligned `Grant` buttons with zero overlap or `"Suggested"` badges.
+   - Tap the inline `"Restricted on Android 13+? Quick 10s unlock guide"` link on `Display Over Apps` or `Usage Access` to confirm the 3-step `RestrictedSettingsGuideSheet` opens solidly over a blurred background.
    - Grant desired permissions, then return and verify status badges turn green (`Granted`).
    - Tap **Start Using Cadence** → confirm landing on `Today` with your configured **Hydration** hero card (`+1 Glass (<unit> ml)`) and the dismissible spotlight tip banner below it.
    - Tap `+1 Glass` (or the banner `X`) → verify spotlight dismisses permanently and droplet SFX + `ExpressiveSnackbar` (`Undo`) fire cleanly.
