@@ -265,7 +265,7 @@ fun OnboardingScreen(
                             fontScale = fontScale,
                             weight = FontWeight.SemiBold,
                         ),
-                        color = if (LocalCadenceGlassStyle.current == GlassStyle.LIQUID_GLASS) {
+                        color = if (LocalCadenceGlassStyle.current != GlassStyle.SOLID) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

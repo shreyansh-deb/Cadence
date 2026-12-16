@@ -109,9 +109,19 @@ fun ExpressiveSnackbar(
     val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val glassStyle = LocalCadenceGlassStyle.current
     val snackbarTint = when (glassStyle) {
-        GlassStyle.LIQUID_GLASS -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = if (isDarkBackdrop) 0.34f else 0.72f)
-        GlassStyle.CLEAR -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = if (isDarkBackdrop) 0.68f else 0.76f)
         GlassStyle.SOLID -> CadencePaletteTokens.SnackbarIndigo
+        GlassStyle.CLEAR -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = if (isDarkBackdrop) 0.34f else 0.72f)
+        GlassStyle.LIQUID_GLASS -> Color.Transparent
+    }
+    val messageColor = if (glassStyle == GlassStyle.LIQUID_GLASS) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        Color.White
+    }
+    val actionChipBg = if (glassStyle == GlassStyle.LIQUID_GLASS && !isDarkBackdrop) {
+        Color(0xD922277A)
+    } else {
+        Color(0x52090B2E)
     }
     val actionInteraction = remember { MutableInteractionSource() }
     val dismissInteraction = remember { MutableInteractionSource() }
@@ -120,7 +130,7 @@ fun ExpressiveSnackbar(
         shape = CircleShape,
         solidColor = CadencePaletteTokens.SnackbarIndigo,
         tintOverride = snackbarTint,
-        liquidTintOverride = snackbarTint,
+        liquidTintOverride = snackbarTint.takeIf { it.alpha > 0f },
         glassStyle = glassStyle,
         modifier = modifier
             .fillMaxWidth()
@@ -150,7 +160,7 @@ fun ExpressiveSnackbar(
             Text(
                 text = data.message,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = Color.White,
+                color = messageColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -161,7 +171,7 @@ fun ExpressiveSnackbar(
                     modifier = Modifier
                         .tactilePressScale(interactionSource = actionInteraction)
                         .clip(CircleShape)
-                        .background(Color(0x52090B2E))
+                        .background(actionChipBg)
                         .clickable(
                             interactionSource = actionInteraction,
                             indication = null,

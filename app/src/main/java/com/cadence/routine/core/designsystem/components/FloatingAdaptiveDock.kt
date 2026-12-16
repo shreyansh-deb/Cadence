@@ -194,7 +194,8 @@ fun FloatingAdaptiveDock(
     val clampedScale = dockScale.coerceIn(0.85f, 1.15f)
     val activeBg = MaterialTheme.colorScheme.background
     val isDarkBackdrop = activeBg.luminance() < 0.5f
-    val isLiquidGlass = glassStyle == GlassStyle.LIQUID_GLASS
+    val isOpticalGlass = glassStyle == GlassStyle.CLEAR || glassStyle == GlassStyle.LIQUID_GLASS
+    val isCrystalGlass = glassStyle == GlassStyle.LIQUID_GLASS
 
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
     var isTouching by remember { mutableStateOf(false) }
@@ -241,7 +242,7 @@ fun FloatingAdaptiveDock(
         label = "dock_stretch",
     )
     val refractionBoost by animateFloatAsState(
-        targetValue = if (isTouching && isLiquidGlass && motion.animationsEnabled) 1f else 0f,
+        targetValue = if (isTouching && isOpticalGlass && motion.animationsEnabled) 1f else 0f,
         animationSpec = motion.snappyDockSpring(),
         label = "dock_refraction_boost",
     )
@@ -255,13 +256,13 @@ fun FloatingAdaptiveDock(
         targetValue = when {
             isTouching && motion.animationsEnabled -> when (glassStyle) {
                 GlassStyle.SOLID -> 18.dp
-                GlassStyle.CLEAR -> 20.dp
-                GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 14.dp else 11.dp
+                GlassStyle.CLEAR -> if (isDarkBackdrop) 14.dp else 11.dp
+                GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 12.dp else 9.dp
             }
             else -> when (glassStyle) {
                 GlassStyle.SOLID -> 14.dp
-                GlassStyle.CLEAR -> 16.dp
-                GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 10.dp else 8.dp
+                GlassStyle.CLEAR -> if (isDarkBackdrop) 10.dp else 8.dp
+                GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 9.dp else 7.dp
             }
         },
         animationSpec = motion.snappyDockSpring(),
@@ -285,20 +286,34 @@ fun FloatingAdaptiveDock(
     val trackVerticalPad = (6f * clampedScale).dp
     val primaryAccent = MaterialTheme.colorScheme.primary
 
-    // Single-pass frosted inner lens highlight on LIQUID_GLASS (zero second backdrop capture)
-    val restingLensColor = if (isDarkBackdrop) {
-        lerp(Color.White, primaryAccent, 0.22f).copy(alpha = 0.18f)
-    } else {
-        Color.White.copy(alpha = 0.78f)
+    // Single-pass inner lens highlight on CLEAR & LIQUID_GLASS (zero second backdrop capture)
+    val restingLensColor = when (glassStyle) {
+        GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) {
+            lerp(Color.White, primaryAccent, 0.30f).copy(alpha = 0.14f)
+        } else {
+            lerp(Color.White, primaryAccent, 0.12f).copy(alpha = 0.36f)
+        }
+        else -> if (isDarkBackdrop) {
+            lerp(Color.White, primaryAccent, 0.22f).copy(alpha = 0.18f)
+        } else {
+            Color.White.copy(alpha = 0.78f)
+        }
     }
-    val liftedLensColor = if (isDarkBackdrop) {
-        lerp(Color.White, primaryAccent, 0.20f).copy(alpha = 0.25f)
-    } else {
-        Color.White.copy(alpha = 0.88f)
+    val liftedLensColor = when (glassStyle) {
+        GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) {
+            lerp(Color.White, primaryAccent, 0.28f).copy(alpha = 0.21f)
+        } else {
+            lerp(Color.White, primaryAccent, 0.10f).copy(alpha = 0.46f)
+        }
+        else -> if (isDarkBackdrop) {
+            lerp(Color.White, primaryAccent, 0.20f).copy(alpha = 0.25f)
+        } else {
+            Color.White.copy(alpha = 0.88f)
+        }
     }
     val targetCapsuleColor = when {
-        isLiquidGlass && isTouching && motion.animationsEnabled -> liftedLensColor
-        isLiquidGlass -> restingLensColor
+        isOpticalGlass && isTouching && motion.animationsEnabled -> liftedLensColor
+        isOpticalGlass -> restingLensColor
         isDarkBackdrop -> primaryAccent
         else -> MaterialTheme.colorScheme.primaryContainer
     }
@@ -308,7 +323,9 @@ fun FloatingAdaptiveDock(
         label = "capsule_bg",
     )
     val targetSpecTopAlpha = when {
-        !isLiquidGlass -> 0f
+        !isOpticalGlass -> 0f
+        isCrystalGlass && isTouching && motion.animationsEnabled -> if (isDarkBackdrop) 0.78f else 0.96f
+        isCrystalGlass -> if (isDarkBackdrop) 0.46f else 0.88f
         isTouching && motion.animationsEnabled -> if (isDarkBackdrop) 0.76f else 1.0f
         else -> if (isDarkBackdrop) 0.42f else 0.92f
     }
@@ -325,24 +342,24 @@ fun FloatingAdaptiveDock(
     )
 
     val activeIconTint = when {
-        isLiquidGlass && isDarkBackdrop -> Color.White
-        isLiquidGlass -> MaterialTheme.colorScheme.onPrimaryContainer
+        isOpticalGlass && isDarkBackdrop -> Color.White
+        isOpticalGlass -> MaterialTheme.colorScheme.onPrimaryContainer
         isDarkBackdrop -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
-    val inactiveIconTint = if (isLiquidGlass) {
+    val inactiveIconTint = if (isOpticalGlass) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val activeLabelTint = when {
         dockStyle == DockStyle.LABELED -> primaryAccent
-        isLiquidGlass && isDarkBackdrop -> Color.White
-        isLiquidGlass -> MaterialTheme.colorScheme.onPrimaryContainer
+        isOpticalGlass && isDarkBackdrop -> Color.White
+        isOpticalGlass -> MaterialTheme.colorScheme.onPrimaryContainer
         isDarkBackdrop -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
-    val inactiveLabelTint = if (isLiquidGlass) {
+    val inactiveLabelTint = if (isOpticalGlass) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -548,7 +565,7 @@ fun FloatingAdaptiveDock(
                                 .padding(horizontal = (2f * clampedScale).dp)
                             else -> Modifier.fillMaxSize()
                         }
-                        val specBorderMod = if (isLiquidGlass) {
+                        val specBorderMod = if (isOpticalGlass) {
                             Modifier.border(
                                 width = 0.75.dp,
                                 brush = capsuleBorderBrush,

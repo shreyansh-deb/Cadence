@@ -360,8 +360,8 @@ fun AppearanceSheet(
                             Text(
                                 text = when (preferences.glassStyle) {
                                     GlassStyle.SOLID -> "Crisp opaque cards and floating navigation pills"
-                                    GlassStyle.CLEAR -> "Lightly blurred clear glass with crisp specular rim"
-                                    GlassStyle.LIQUID_GLASS -> "Curved optical lensing, vibrant sheen, and refracted glass edges"
+                                    GlassStyle.CLEAR -> "Blurred optical glass with luminous sheen and refracted edges"
+                                    GlassStyle.LIQUID_GLASS -> "Crystal-clear unblurred optical glass with curved edge refraction"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

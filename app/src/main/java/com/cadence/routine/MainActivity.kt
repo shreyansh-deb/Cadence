@@ -1124,13 +1124,13 @@ private fun CadenceRootApp(
                             val fabBaseColor = MaterialTheme.colorScheme.primary
                             val fabTint = when (glassStyle) {
                                 GlassStyle.SOLID -> fabBaseColor
-                                GlassStyle.CLEAR -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.58f else 0.78f)
-                                GlassStyle.LIQUID_GLASS -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
+                                GlassStyle.CLEAR -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
+                                GlassStyle.LIQUID_GLASS -> Color.Transparent
                             }
-                            val fabContentTint = if (glassStyle == GlassStyle.LIQUID_GLASS) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
+                            val fabContentTint = if (glassStyle == GlassStyle.SOLID) {
                                 MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
                             }
 
                             CadenceGlassSurface(

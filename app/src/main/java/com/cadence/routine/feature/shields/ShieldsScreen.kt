@@ -601,13 +601,13 @@ fun ShieldsScreen(
         val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val rulePillTint = when (glassStyle) {
             GlassStyle.SOLID -> MaterialTheme.colorScheme.primary
-            GlassStyle.CLEAR -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBackdrop) 0.58f else 0.78f)
-            GlassStyle.LIQUID_GLASS -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
+            GlassStyle.CLEAR -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
+            GlassStyle.LIQUID_GLASS -> Color.Transparent
         }
-        val rulePillFg = if (glassStyle == GlassStyle.LIQUID_GLASS) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
+        val rulePillFg = if (glassStyle == GlassStyle.SOLID) {
             MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurface
         }
 
         Row(
