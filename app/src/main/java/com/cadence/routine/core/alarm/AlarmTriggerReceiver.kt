@@ -29,6 +29,10 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         if (habitId <= 0L) return
         val isTestTrigger = intent.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, false)
         val isSnooze = intent.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_SNOOZE, false)
+        val overrideStrictnessName = intent.getStringExtra(HabitAlarmScheduler.EXTRA_OVERRIDE_STRICTNESS)
+        val overrideStrictness = overrideStrictnessName?.let { raw ->
+            runCatching { StrictnessTier.valueOf(raw) }.getOrNull()
+        }
 
         val app = context.applicationContext as? CadenceApplication ?: return
         val container = app.container
@@ -59,7 +63,8 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                     if (!isSnooze && !habit.isScheduledForDate(today)) return@launch
                 }
 
-                when (habit.resolvedStrictness()) {
+                val effectiveStrictness = overrideStrictness ?: habit.resolvedStrictness()
+                when (effectiveStrictness) {
                     StrictnessTier.GENTLE -> {
                         AlarmNotificationHelper.showGentleNotification(context, habit)
                     }

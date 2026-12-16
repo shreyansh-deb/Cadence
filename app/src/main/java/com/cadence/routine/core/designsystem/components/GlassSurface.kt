@@ -54,7 +54,7 @@ fun Modifier.cadenceBackdropSource(
     val resolvedLiquid = liquidBackdropState ?: LocalLiquidBackdropState.current
     val glassStyle = LocalCadenceGlassStyle.current
     val motion = LocalCadenceMotion.current
-    val needsHazeSource = glassStyle == GlassStyle.CLEAR &&
+    val needsHazeSource = glassStyle == GlassStyle.TRANSLUCENT &&
         !isLiquidGlassShaderActive(motion.performanceMode)
 
     val withHaze = if (resolvedHaze != null && needsHazeSource) {
@@ -93,7 +93,7 @@ fun LiquidBackdropHost(
 /**
  * Unified floating container rendering:
  * - [GlassStyle.SOLID]: 100% opaque tonal surfaces matching the active theme.
- * - [GlassStyle.CLEAR]: 2-stage GPU blur + non-inverting AGSL refraction + vibrancy + luminous glass body
+ * - [GlassStyle.TRANSLUCENT]: 2-stage GPU blur + non-inverting AGSL refraction + vibrancy + luminous glass body
  *   on API 33+, with low-blur Haze fallback on API < 33 / LITE mode.
  * - [GlassStyle.LIQUID_GLASS]: Pure 1-stage crystal-clear AGSL optical refraction (zero blur, zero milky
  *   middle wash, curved-edge refraction, edge-only chromatic split, and directional specular rim).
@@ -125,14 +125,14 @@ fun CadenceGlassSurface(
             )
         }
 
-        GlassStyle.CLEAR -> {
+        GlassStyle.TRANSLUCENT -> {
             Box(
                 modifier = modifier.clip(shape),
                 contentAlignment = contentAlignment,
             ) {
                 LiquidGlassBackdropLayer(
                     shape = shape,
-                    variant = LiquidGlassVariant.CLEAR_BLURRED,
+                    variant = LiquidGlassVariant.TRANSLUCENT_BLURRED,
                     cornerRadius = cornerRadius,
                     blurRadius = liquidBlurRadius,
                     refractionBoost = refractionBoost,
@@ -207,11 +207,22 @@ fun ScallopedHaloBadge(
     badgeSize: Dp = 46.dp,
     iconSize: Dp = 21.dp,
     coreShape: Shape = ScallopedCookieShape(lobes = 8, depthFraction = 0.11f),
+    coreRotationDegrees: (() -> Float)? = null,
     contentDescription: String? = null,
 ) {
     val outerShape = ScallopedCookieShape(lobes = 8, depthFraction = 0.10f)
     Box(
-        modifier = modifier.size(badgeSize + 18.dp),
+        modifier = modifier
+            .size(badgeSize + 18.dp)
+            .then(
+                if (coreRotationDegrees != null) {
+                    Modifier.graphicsLayer {
+                        rotationZ = coreRotationDegrees()
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -237,7 +248,17 @@ fun ScallopedHaloBadge(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .then(
+                        if (coreRotationDegrees != null) {
+                            Modifier.graphicsLayer {
+                                rotationZ = -coreRotationDegrees()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
     }

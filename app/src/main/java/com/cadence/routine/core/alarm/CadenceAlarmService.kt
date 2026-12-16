@@ -72,8 +72,11 @@ class CadenceAlarmService : Service() {
     private val screenUnlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             if (!currentIsLockdown || currentLockdownHabitId <= 0L) return
-            if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                presentLockdownSurface(currentLockdownHabitId, currentLockdownTestTrigger)
+            when (intent?.action) {
+                Intent.ACTION_USER_PRESENT,
+                Intent.ACTION_SCREEN_ON -> {
+                    presentLockdownSurface(currentLockdownHabitId, currentLockdownTestTrigger)
+                }
             }
         }
     }
@@ -132,12 +135,17 @@ class CadenceAlarmService : Service() {
 
         acquireWakeLockSafely()
         startAlarmAudioAndHaptics()
-        scheduleSafetyTimeout()
 
         if (isLockdown) {
+            // Lockdown never auto-dismisses on a short timeout — keep active until completed or snoozed
+            timeoutJob?.cancel()
+            timeoutJob = null
             registerUnlockReceiverSafely()
             presentLockdownSurface(habitId, isTestTrigger)
+            startLockdownWatchdog(habitId, isTestTrigger)
         } else {
+            scheduleSafetyTimeout()
+            unregisterUnlockReceiverSafely()
             stopLockdownUiAndWatchdog()
         }
 
@@ -315,20 +323,42 @@ class CadenceAlarmService : Service() {
     private fun presentLockdownSurface(habitId: Long, isTestTrigger: Boolean) {
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isUnlockedAndAwake = (powerManager?.isInteractive == true) &&
-            (keyguardManager?.isKeyguardLocked == false)
+        val isInteractive = powerManager?.isInteractive == true
+        val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
+        val isUnlockedAndAwake = isInteractive && !isKeyguardLocked
 
         if (CadencePermissions.hasOverlayPermission(this) && isUnlockedAndAwake) {
-            lockdownWatchdogJob?.cancel()
-            lockdownWatchdogJob = null
             val manager = overlayManager ?: LockdownOverlayManager(this).also { overlayManager = it }
+            if (manager.isAttachedAndVisible() && manager.hasWindowFocus()) {
+                return
+            }
             manager.show(
                 habitId = habitId,
                 isTestTrigger = isTestTrigger,
+                onFocusLost = {
+                    if (currentIsLockdown) {
+                        serviceScope.launch {
+                            delay(60L)
+                            if (currentIsLockdown && manager.isAttachedAndVisible()) {
+                                manager.reinforceFrontLock()
+                            } else if (currentIsLockdown) {
+                                presentLockdownSurface(habitId, isTestTrigger)
+                            }
+                        }
+                    }
+                },
                 onDismissFinished = { stopAlarmAndSelf() },
             )
-        } else if (!CadencePermissions.hasOverlayPermission(this)) {
-            startLockdownWatchdog(habitId, isTestTrigger)
+        } else if (isInteractive && isKeyguardLocked && !LockdownActivity.isForegroundActive) {
+            runCatching {
+                startActivity(
+                    LockdownActivity.createIntent(
+                        context = this,
+                        habitId = habitId,
+                        isTestTrigger = isTestTrigger,
+                    ),
+                )
+            }
         }
     }
 
@@ -336,16 +366,22 @@ class CadenceAlarmService : Service() {
         lockdownWatchdogJob?.cancel()
         lockdownWatchdogJob = serviceScope.launch {
             while (isActive && currentIsLockdown) {
+                acquireWakeLockSafely()
                 val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                val isUnlockedAndAwake = (powerManager?.isInteractive == true) &&
-                    (keyguardManager?.isKeyguardLocked == false)
+                val isInteractive = powerManager?.isInteractive == true
+                val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
+                val isUnlockedAndAwake = isInteractive && !isKeyguardLocked
 
-                if (isUnlockedAndAwake && !LockdownActivity.isForegroundActive) {
-                    if (CadencePermissions.hasOverlayPermission(this@CadenceAlarmService)) {
-                        presentLockdownSurface(habitId, isTestTrigger)
-                        break
-                    } else {
+                if (CadencePermissions.hasOverlayPermission(this@CadenceAlarmService)) {
+                    if (isUnlockedAndAwake) {
+                        val manager = overlayManager
+                        if (manager == null || !manager.isAttachedAndVisible()) {
+                            presentLockdownSurface(habitId, isTestTrigger)
+                        } else if (!manager.hasWindowFocus()) {
+                            manager.reinforceFrontLock()
+                        }
+                    } else if (isInteractive && isKeyguardLocked && !LockdownActivity.isForegroundActive) {
                         runCatching {
                             startActivity(
                                 LockdownActivity.createIntent(
@@ -356,8 +392,18 @@ class CadenceAlarmService : Service() {
                             )
                         }
                     }
+                } else if (isInteractive && !LockdownActivity.isForegroundActive) {
+                    runCatching {
+                        startActivity(
+                            LockdownActivity.createIntent(
+                                context = this@CadenceAlarmService,
+                                habitId = habitId,
+                                isTestTrigger = isTestTrigger,
+                            ),
+                        )
+                    }
                 }
-                delay(500L)
+                delay(LOCKDOWN_WATCHDOG_MS)
             }
         }
     }
@@ -372,7 +418,10 @@ class CadenceAlarmService : Service() {
     private fun registerUnlockReceiverSafely() {
         if (unlockReceiverRegistered) return
         runCatching {
-            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
             ContextCompat.registerReceiver(
                 this,
                 screenUnlockReceiver,
@@ -546,7 +595,8 @@ class CadenceAlarmService : Service() {
         const val EXTRA_IS_INTERVAL = "extra_is_interval"
 
         private const val SAFETY_TIMEOUT_MS = 3L * 60L * 1000L
-        private const val WAKE_LOCK_TIMEOUT_MS = 5L * 60L * 1000L
+        private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
+        private const val LOCKDOWN_WATCHDOG_MS = 350L
 
         private val _isRunningFlow = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunningFlow.asStateFlow()

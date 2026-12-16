@@ -34,11 +34,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +72,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -71,6 +81,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cadence.routine.core.alarm.AlarmNotificationHelper
 import com.cadence.routine.core.alarm.CadenceAlarmService
+import com.cadence.routine.core.alarm.FrozenReminderQueue
+import com.cadence.routine.core.alarm.ReminderFreezeWatcherService
+import com.cadence.routine.core.permissions.CadencePermissions
+import com.cadence.routine.core.shield.FocusShieldService
+import com.cadence.routine.data.local.StrictnessTier
+import com.cadence.routine.feature.lockdown.LockdownActivity
+import com.cadence.routine.feature.settings.DeveloperLabActions
 import com.cadence.routine.core.designsystem.CadenceTheme
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
@@ -1098,6 +1115,338 @@ private fun CadenceRootApp(
                                             icon = Icons.Rounded.NotificationsActive,
                                         )
                                     },
+                                    developerLabActions = DeveloperLabActions(
+                                        onTriggerLockdownNow = {
+                                            scope.launch {
+                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val started = runCatching {
+                                                    ContextCompat.startForegroundService(
+                                                        appContext,
+                                                        CadenceAlarmService.startIntent(
+                                                            context = appContext,
+                                                            habit = habit,
+                                                            isLockdown = true,
+                                                            isTestTrigger = true,
+                                                        ),
+                                                    )
+                                                }.isSuccess
+                                                if (!started || !CadencePermissions.hasOverlayPermission(appContext)) {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            LockdownActivity.createIntent(
+                                                                context = context,
+                                                                habitId = habit.id,
+                                                                isTestTrigger = true,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onTriggerLockdownDelayed = {
+                                            scope.launch {
+                                                val habit = cadenceRepo.ensureTestHabit()
+                                                alarmScheduler.scheduleTestTrigger(
+                                                    habitId = habit.id,
+                                                    delaySeconds = 3,
+                                                    overrideStrictness = StrictnessTier.LOCKDOWN,
+                                                )
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Lockdown triggers in 3s — try switching apps",
+                                                    icon = Icons.Rounded.Timer,
+                                                )
+                                            }
+                                        },
+                                        onTriggerAlarmNow = {
+                                            scope.launch {
+                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val started = runCatching {
+                                                    ContextCompat.startForegroundService(
+                                                        appContext,
+                                                        CadenceAlarmService.startIntent(
+                                                            context = appContext,
+                                                            habit = habit,
+                                                            isLockdown = false,
+                                                            isTestTrigger = true,
+                                                        ),
+                                                    )
+                                                }.isSuccess
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = if (started) {
+                                                        "Alarm started — use notification Done or Snooze"
+                                                    } else {
+                                                        "Grant Notifications & Alarm access to run Alarm test"
+                                                    },
+                                                    icon = Icons.Rounded.Alarm,
+                                                )
+                                            }
+                                        },
+                                        onTriggerAlarmDelayed = {
+                                            scope.launch {
+                                                val habit = cadenceRepo.ensureTestHabit()
+                                                alarmScheduler.scheduleTestTrigger(
+                                                    habitId = habit.id,
+                                                    delaySeconds = 3,
+                                                    overrideStrictness = StrictnessTier.ALARM,
+                                                )
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Alarm scheduled to fire in 3s",
+                                                    icon = Icons.Rounded.Timer,
+                                                )
+                                            }
+                                        },
+                                        onTriggerGentleNow = {
+                                            scope.launch {
+                                                if (!CadencePermissions.hasNotificationPermission(appContext)) {
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Grant Notifications permission to post alerts",
+                                                        icon = Icons.Rounded.NotificationsNone,
+                                                    )
+                                                } else {
+                                                    val habit = cadenceRepo.ensureTestHabit()
+                                                    AlarmNotificationHelper.showGentleNotification(appContext, habit)
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Gentle notification posted for ${habit.title}",
+                                                        icon = Icons.Rounded.NotificationsNone,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onPreviewShieldBlock = { ruleType ->
+                                            val matchingRule = shields.firstOrNull { it.ruleType == ruleType }
+                                            val firstPkg = matchingRule?.blockedPackages()?.firstOrNull().orEmpty()
+                                            val appLabel = if (firstPkg.isNotBlank()) {
+                                                appsRepo.getAppLabel(firstPkg)
+                                            } else {
+                                                "Social App"
+                                            }
+                                            val linkedHabit = matchingRule?.linkedHabitId
+                                                ?.let { id -> allHabits.firstOrNull { it.id == id } }
+                                                ?: allHabits.firstOrNull()
+                                            val title = matchingRule?.title ?: when (ruleType) {
+                                                ShieldRuleType.SCHEDULED -> "Quiet Hours"
+                                                ShieldRuleType.HABIT_GATED -> "Earn Unlock"
+                                                ShieldRuleType.DAILY_LIMIT -> "Daily Cap"
+                                            }
+                                            val reason = when (ruleType) {
+                                                ShieldRuleType.SCHEDULED ->
+                                                    "$title active until ${HabitEntity.formatMinutes(matchingRule?.endTimeMinutes ?: (7 * 60))}"
+                                                ShieldRuleType.HABIT_GATED ->
+                                                    "Complete ${linkedHabit?.title ?: "your routine"} to unlock"
+                                                ShieldRuleType.DAILY_LIMIT ->
+                                                    "${matchingRule?.dailyLimitMinutes ?: 30}m daily limit reached"
+                                            }
+                                            val decision = ShieldBlockDecision(
+                                                ruleId = matchingRule?.id ?: -1L,
+                                                ruleTitle = title,
+                                                ruleType = ruleType,
+                                                blockedPackage = firstPkg,
+                                                reasonSubtitle = reason,
+                                                linkedHabitId = linkedHabit?.id,
+                                                linkedHabitTitle = linkedHabit?.title,
+                                                gracePassesRemainingToday = 2,
+                                            )
+                                            context.startActivity(
+                                                ShieldBlockActivity.createIntent(
+                                                    context = context,
+                                                    decision = decision,
+                                                    appLabel = appLabel,
+                                                    isPreview = true,
+                                                ),
+                                            )
+                                        },
+                                        onResetGracePasses = {
+                                            scope.launch {
+                                                cadenceRepo.resetAllGracePasses()
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "All Shield Grace Passes reset for today",
+                                                    icon = Icons.Rounded.RestartAlt,
+                                                )
+                                            }
+                                        },
+                                        onRestartShieldMonitor = {
+                                            scope.launch {
+                                                FocusShieldService.stop(appContext)
+                                                delay(150L)
+                                                shieldController.reconcile()
+                                                val hasUsage = CadencePermissions.hasUsageAccessPermission(appContext)
+                                                val activeCount = shields.count { it.isActive }
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = when {
+                                                        !hasUsage -> "Grant Usage Access before starting Shield Monitor"
+                                                        activeCount == 0 -> "Enable at least 1 Shield rule for active monitoring"
+                                                        else -> "Focus Shield Monitor restarted ($activeCount active rules)"
+                                                    },
+                                                    icon = Icons.Rounded.Shield,
+                                                )
+                                            }
+                                        },
+                                        onQueueFrozenReminder = {
+                                            scope.launch {
+                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val count = ReminderFreezeWatcherService.enqueueAndWatch(
+                                                    context = appContext,
+                                                    habit = habit,
+                                                )
+                                                val silenced = FrozenReminderQueue.isDeviceSilenced(appContext)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = if (silenced) {
+                                                        "Queued ($count) while silenced — switch to Ringing to auto-resume"
+                                                    } else {
+                                                        "Queued ($count) — toggle Silent/Vibrate then Ringing, or tap Force Resume"
+                                                    },
+                                                    icon = Icons.Rounded.NotificationsActive,
+                                                )
+                                            }
+                                        },
+                                        onForceResumeFrozenQueue = {
+                                            val resumedCount = ReminderFreezeWatcherService.forceResumeNow(appContext)
+                                            snackbarData = CadenceSnackbarData(
+                                                message = if (resumedCount > 0) {
+                                                    "Resumed $resumedCount frozen reminder(s)"
+                                                } else {
+                                                    "Frozen queue is already empty"
+                                                },
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        },
+                                        onPopRandomEasterEgg = {
+                                            scope.launch {
+                                                val alreadyUnlocked = preferences.unlockedEasterEggs
+                                                    .mapNotNull { runCatching { EasterEggId.valueOf(it) }.getOrNull() }
+                                                    .toSet()
+                                                val pool = EasterEggId.entries.filter { it !in alreadyUnlocked }
+                                                    .ifEmpty { EasterEggId.entries }
+                                                val egg = pool.random()
+                                                prefsRepo.recordRewardProgress(
+                                                    milestoneIds = emptySet(),
+                                                    easterEggIds = setOf(egg.name),
+                                                    dateKey = currentDate.toString(),
+                                                    markShieldKeeper = false,
+                                                )
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "${egg.snackbarTitle} — ${egg.wittyMessage}",
+                                                    icon = Icons.Rounded.EmojiEvents,
+                                                )
+                                            }
+                                        },
+                                        onTriggerHydrationDouble = {
+                                            scope.launch {
+                                                cadenceRepo.setHydrationDoubleGoal(
+                                                    date = currentDate,
+                                                    unitMl = preferences.hydrationUnitMl,
+                                                )
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                prefsRepo.recordRewardProgress(
+                                                    milestoneIds = emptySet(),
+                                                    easterEggIds = setOf(EasterEggId.HYDRATION_200.name),
+                                                    dateKey = currentDate.toString(),
+                                                    markShieldKeeper = false,
+                                                )
+                                                val egg = EasterEggId.HYDRATION_200
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "${egg.snackbarTitle} — ${egg.wittyMessage}",
+                                                    icon = Icons.Rounded.WaterDrop,
+                                                )
+                                            }
+                                        },
+                                        onSimulateSevenDayStreak = {
+                                            scope.launch {
+                                                val target = cadenceRepo.simulateSevenDayStreak(currentDate)
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                val updatedHabits = cadenceRepo.getAllHabitsOnce()
+                                                val updatedLogs = cadenceRepo.getAllLogsOnce()
+                                                val post = StreakAndRewardsEngine.computeSummary(
+                                                    habits = updatedHabits,
+                                                    logs = updatedLogs,
+                                                    today = currentDate,
+                                                    persistedMilestoneKeys = preferences.unlockedMilestones,
+                                                    persistedEasterEggKeys = preferences.unlockedEasterEggs,
+                                                    shieldKeeperEarned = preferences.shieldKeeperEarned,
+                                                )
+                                                prefsRepo.recordRewardProgress(
+                                                    milestoneIds = post.unlockedMilestones.map { it.name }.toSet(),
+                                                    easterEggIds = emptySet(),
+                                                    dateKey = currentDate.toString(),
+                                                    markShieldKeeper = false,
+                                                )
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Simulated 7-day streak on ${target.title}",
+                                                    icon = Icons.Rounded.LocalFireDepartment,
+                                                )
+                                            }
+                                        },
+                                        onResetTodayLogs = {
+                                            scope.launch {
+                                                cadenceRepo.resetLogsForDate(currentDate)
+                                                alarmScheduler.rescheduleAllActiveHabits()
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Cleared today's habit and hydration logs",
+                                                    icon = Icons.Rounded.DeleteOutline,
+                                                )
+                                            }
+                                        },
+                                        onCheckRealGitHubNow = {
+                                            awaitingManualUpdateFeedback = true
+                                            updateManager.checkForUpdates(force = true)
+                                        },
+                                        onSimulateUpdateSheet = {
+                                            activeUpdateRelease = updateManager.openSimulatedUpdateSheet()
+                                            showUpdateSheet = true
+                                        },
+                                        onTriggerUpdateNotification = {
+                                            val posted = updateManager.triggerTestUpdateNotification()
+                                            snackbarData = CadenceSnackbarData(
+                                                message = if (posted) {
+                                                    "Update notification posted — tap it to open the update sheet"
+                                                } else {
+                                                    "Allow Notifications to test update alerts"
+                                                },
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        },
+                                        onToggleSimulateMissingPermissions = { enabled ->
+                                            scope.launch {
+                                                prefsRepo.setSimulateMissingPermissions(enabled)
+                                            }
+                                        },
+                                        onReplayOnboarding = {
+                                            snackbarData = null
+                                            scope.launch { prefsRepo.setOnboardingCompleted(false) }
+                                        },
+                                        onForceSyncWidget = {
+                                            scope.launch {
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Home screen widget refreshed",
+                                                    icon = Icons.Rounded.Layers,
+                                                )
+                                            }
+                                        },
+                                        onRebuildSoundCache = {
+                                            scope.launch {
+                                                val loadedCount = soundEngine.rebuildSoundCache()
+                                                soundEngine.playProfileSignaturePreview(preferences.soundProfile)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Rebuilt $loadedCount WAV samples in cadence_sfx_v4",
+                                                    icon = Icons.Rounded.GraphicEq,
+                                                )
+                                            }
+                                        },
+                                        onFullFreshInstallReset = {
+                                            snackbarData = null
+                                            scope.launch {
+                                                allHabits.forEach { alarmScheduler.cancelHabit(it.id) }
+                                                runCatching { appContext.stopService(Intent(appContext, CadenceAlarmService::class.java)) }
+                                                FocusShieldService.stop(appContext)
+                                                ReminderFreezeWatcherService.stopWatcher(appContext)
+                                                cadenceRepo.clearAllDatabaseData()
+                                                prefsRepo.clearAllForFreshInstall()
+                                                HydrationGlanceWidget.refreshAll(appContext)
+                                            }
+                                        },
+                                    ),
                                     onReplayTutorial = {
                                         snackbarData = null
                                         scope.launch { prefsRepo.setOnboardingCompleted(false) }
@@ -1124,7 +1473,7 @@ private fun CadenceRootApp(
                             val fabBaseColor = MaterialTheme.colorScheme.primary
                             val fabTint = when (glassStyle) {
                                 GlassStyle.SOLID -> fabBaseColor
-                                GlassStyle.CLEAR -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
+                                GlassStyle.TRANSLUCENT -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
                                 GlassStyle.LIQUID_GLASS -> Color.Transparent
                             }
                             val fabContentTint = if (glassStyle == GlassStyle.SOLID) {

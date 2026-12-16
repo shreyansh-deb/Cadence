@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -16,11 +17,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cadence.routine.BuildConfig
 import com.cadence.routine.core.audio.CadenceSoundEngine
@@ -45,10 +65,40 @@ import com.cadence.routine.core.designsystem.LocalCadenceFontFamily
 import com.cadence.routine.core.designsystem.LocalCadenceFontScale
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
+import com.cadence.routine.core.designsystem.components.ExpressiveSwitch
 import com.cadence.routine.core.designsystem.components.tactilePressScale
+import com.cadence.routine.data.local.entity.ShieldRuleType
+
+@Immutable
+data class DeveloperLabActions(
+    val onTriggerLockdownNow: () -> Unit = {},
+    val onTriggerLockdownDelayed: () -> Unit = {},
+    val onTriggerAlarmNow: () -> Unit = {},
+    val onTriggerAlarmDelayed: () -> Unit = {},
+    val onTriggerGentleNow: () -> Unit = {},
+    val onPreviewShieldBlock: (ShieldRuleType) -> Unit = {},
+    val onResetGracePasses: () -> Unit = {},
+    val onRestartShieldMonitor: () -> Unit = {},
+    val onQueueFrozenReminder: () -> Unit = {},
+    val onForceResumeFrozenQueue: () -> Unit = {},
+    val onPopRandomEasterEgg: () -> Unit = {},
+    val onTriggerHydrationDouble: () -> Unit = {},
+    val onSimulateSevenDayStreak: () -> Unit = {},
+    val onResetTodayLogs: () -> Unit = {},
+    val onCheckRealGitHubNow: () -> Unit = {},
+    val onSimulateUpdateSheet: () -> Unit = {},
+    val onTriggerUpdateNotification: () -> Unit = {},
+    val onPreviewRestrictedSettingsGuide: () -> Unit = {},
+    val onToggleSimulateMissingPermissions: (Boolean) -> Unit = {},
+    val onReplayOnboarding: () -> Unit = {},
+    val onForceSyncWidget: () -> Unit = {},
+    val onRebuildSoundCache: () -> Unit = {},
+    val onFullFreshInstallReset: () -> Unit = {},
+)
 
 /**
- * Clean 100% opaque Developer Lab sandbox for inspecting the Auto-Updater pipeline live.
+ * 100% solid opaque Developer Lab providing 1-tap instant triggers for Lockdown, Alarms,
+ * Focus Shields, Ringer Freeze queueing, Streaks/Easter Eggs, Updater checks, and Dev Utilities.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,9 +108,9 @@ fun DeveloperLabSheet(
     autoUpdateNotificationsEnabled: Boolean,
     skippedVersion: String,
     lastNotifiedVersion: String,
-    onCheckRealGitHubNow: () -> Unit,
-    onSimulateUpdateSheet: () -> Unit,
-    onTriggerUpdateNotification: () -> Unit,
+    frozenQueueCount: Int,
+    simulateMissingPermissions: Boolean,
+    actions: DeveloperLabActions,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalCadenceColors.current
@@ -118,7 +168,7 @@ fun DeveloperLabSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Live diagnostics and release pipeline testing",
+                        text = "1-tap test modes for alarms, shields, rewards, and updates",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -138,7 +188,7 @@ fun DeveloperLabSheet(
                 }
             }
 
-            // Build & State Snapshot
+            // Build & Live Telemetry Snapshot
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = colors.sheetField,
@@ -157,6 +207,12 @@ fun DeveloperLabSheet(
                     LabMetricRow(
                         label = "GitHub Source",
                         value = repoLabel,
+                        fontFamily = fontFamily,
+                        fontScale = fontScale,
+                    )
+                    LabMetricRow(
+                        label = "Frozen Queue",
+                        value = "$frozenQueueCount queued",
                         fontFamily = fontFamily,
                         fontScale = fontScale,
                     )
@@ -183,53 +239,425 @@ fun DeveloperLabSheet(
                 }
             }
 
-            // Auto-Updater Sandbox Group
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = colors.sheetField,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            // 1. Instant & Delayed Strictness Quick Triggers
+            LabSectionCard(title = "Strictness & Alarms") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "Auto-Updater",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-
-                    LabActionPill(
-                        label = "Check Real GitHub Now",
-                        subtitle = "Bypass the 6-hour launch throttle and query GitHub Releases",
-                        icon = Icons.Rounded.Refresh,
+                    LabCompactChipButton(
+                        label = "Lockdown Now",
+                        icon = Icons.Rounded.Lock,
+                        accentBg = colors.coral.copy(alpha = 0.22f),
+                        accentFg = colors.coral,
                         onClick = {
                             soundEngine.playSoftTap()
-                            onCheckRealGitHubNow()
+                            onDismiss()
+                            actions.onTriggerLockdownNow()
                         },
+                        modifier = Modifier.weight(1f),
                     )
-
-                    LabActionPill(
-                        label = "Simulate Update Sheet",
-                        subtitle = "Preview the v9.9.9 sheet and animated wavy download progress",
-                        icon = Icons.Rounded.AutoAwesome,
+                    LabCompactChipButton(
+                        label = "Lockdown (3s)",
+                        icon = Icons.Rounded.Timer,
+                        accentBg = colors.coral.copy(alpha = 0.22f),
+                        accentFg = colors.coral,
                         onClick = {
                             soundEngine.playSoftTap()
-                            onSimulateUpdateSheet()
+                            onDismiss()
+                            actions.onTriggerLockdownDelayed()
                         },
+                        modifier = Modifier.weight(1f),
                     )
+                }
 
-                    LabActionPill(
-                        label = "Trigger Update Notification",
-                        subtitle = "Post an app update alert to test tapping into the update sheet",
-                        icon = Icons.Rounded.NotificationsActive,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabCompactChipButton(
+                        label = "Alarm Now",
+                        icon = Icons.Rounded.Alarm,
                         onClick = {
                             soundEngine.playSoftTap()
-                            onTriggerUpdateNotification()
+                            onDismiss()
+                            actions.onTriggerAlarmNow()
                         },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Alarm (3s)",
+                        icon = Icons.Rounded.Timer,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            onDismiss()
+                            actions.onTriggerAlarmDelayed()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                LabActionPill(
+                    label = "Gentle Notif Now",
+                    subtitle = "Post an immediate high-priority notification with Done and Snooze",
+                    icon = Icons.Rounded.NotificationsNone,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        actions.onTriggerGentleNow()
+                    },
+                )
+            }
+
+            // 2. Focus Shields
+            LabSectionCard(title = "Focus Shields") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabCompactChipButton(
+                        label = "Quiet Hours",
+                        icon = Icons.Rounded.Shield,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            onDismiss()
+                            actions.onPreviewShieldBlock(ShieldRuleType.SCHEDULED)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Earn Unlock",
+                        icon = Icons.Rounded.Lock,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            onDismiss()
+                            actions.onPreviewShieldBlock(ShieldRuleType.HABIT_GATED)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Daily Cap",
+                        icon = Icons.Rounded.Timer,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            onDismiss()
+                            actions.onPreviewShieldBlock(ShieldRuleType.DAILY_LIMIT)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                LabActionPill(
+                    label = "Reset Grace Passes",
+                    subtitle = "Clear used 5-minute Grace Pass counters on all Shield rules",
+                    icon = Icons.Rounded.RestartAlt,
+                    onClick = {
+                        soundEngine.playUndoOrDelete()
+                        actions.onResetGracePasses()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Restart Shield Monitor",
+                    subtitle = "Force-reconcile the background Usage Access monitor service",
+                    icon = Icons.Rounded.Refresh,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        actions.onRestartShieldMonitor()
+                    },
+                )
+            }
+
+            // 3. Ringer Freeze Watcher
+            LabSectionCard(title = "Ringer Freeze Watcher") {
+                LabActionPill(
+                    label = "Queue Frozen Reminder",
+                    subtitle = "Enqueue a reminder & watch Silent/Vibrate -> Ringing auto-resume ($frozenQueueCount queued)",
+                    icon = Icons.AutoMirrored.Rounded.VolumeOff,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        actions.onQueueFrozenReminder()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Force Resume Queue",
+                    subtitle = "Immediately flush queued frozen reminders and stop the watcher",
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    onClick = {
+                        soundEngine.playTabSelect(1)
+                        actions.onForceResumeFrozenQueue()
+                    },
+                )
+            }
+
+            // 4. Rewards & Streaks
+            LabSectionCard(title = "Streaks & Easter Eggs") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabCompactChipButton(
+                        label = "Pop Easter Egg",
+                        icon = Icons.Rounded.EmojiEvents,
+                        onClick = {
+                            soundEngine.playHabitComplete()
+                            actions.onPopRandomEasterEgg()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Hydration 200%",
+                        icon = Icons.Rounded.WaterDrop,
+                        onClick = {
+                            soundEngine.playHydrationDroplet()
+                            actions.onTriggerHydrationDouble()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabCompactChipButton(
+                        label = "7-Day Streak",
+                        icon = Icons.Rounded.LocalFireDepartment,
+                        onClick = {
+                            soundEngine.playHabitComplete()
+                            actions.onSimulateSevenDayStreak()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Reset Today Logs",
+                        icon = Icons.Rounded.DeleteOutline,
+                        accentBg = colors.coral.copy(alpha = 0.22f),
+                        accentFg = colors.coral,
+                        onClick = {
+                            soundEngine.playUndoOrDelete()
+                            actions.onResetTodayLogs()
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
+
+            // 5. Auto-Updater & Restricted Settings
+            LabSectionCard(title = "Auto-Updater & Permissions UI") {
+                LabActionPill(
+                    label = "Check Real GitHub Now",
+                    subtitle = "Bypass the 6-hour launch throttle and query GitHub Releases",
+                    icon = Icons.Rounded.Refresh,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        onDismiss()
+                        actions.onCheckRealGitHubNow()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Simulate Update Sheet",
+                    subtitle = "Preview the v9.9.9 sheet and animated wavy download progress",
+                    icon = Icons.Rounded.AutoAwesome,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        onDismiss()
+                        actions.onSimulateUpdateSheet()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Trigger Update Notification",
+                    subtitle = "Post an app update alert to test tapping into the update sheet",
+                    icon = Icons.Rounded.NotificationsActive,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        actions.onTriggerUpdateNotification()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Preview Restricted Settings Guide",
+                    subtitle = "Inspect the Android 13+ side-load unlock guide sheet directly",
+                    icon = Icons.Rounded.Security,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        onDismiss()
+                        actions.onPreviewRestrictedSettingsGuide()
+                    },
+                )
+            }
+
+            // 6. Dev Controls & Full Reset
+            LabSectionCard(title = "Dev Controls & Utilities") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.sheetContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Simulate Missing Permissions",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Show all 6 permissions ungranted in Settings & Onboarding",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        ExpressiveSwitch(
+                            checked = simulateMissingPermissions,
+                            onCheckedChange = { checked ->
+                                soundEngine.playToggle(checked)
+                                actions.onToggleSimulateMissingPermissions(checked)
+                            },
+                        )
+                    }
+                }
+
+                LabActionPill(
+                    label = "Replay Full Onboarding",
+                    subtitle = "Open the 5-step guided setup from Page 1 without erasing habits",
+                    icon = Icons.Rounded.School,
+                    onClick = {
+                        soundEngine.playTabSelect(0)
+                        onDismiss()
+                        actions.onReplayOnboarding()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Force Sync Home Widget",
+                    subtitle = "Push latest Room hydration progress to the Glance widget",
+                    icon = Icons.Rounded.Layers,
+                    onClick = {
+                        soundEngine.playSoftTap()
+                        actions.onForceSyncWidget()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Rebuild Sound Cache",
+                    subtitle = "Clear cadence_sfx_v4 and re-synthesize all 3 acoustic WAV banks",
+                    icon = Icons.Rounded.GraphicEq,
+                    onClick = {
+                        actions.onRebuildSoundCache()
+                    },
+                )
+
+                LabActionPill(
+                    label = "Full Fresh-Install Reset",
+                    subtitle = "Wipe habits, logs, shields, alarms, and preferences to day-1 state",
+                    icon = Icons.Rounded.DeleteOutline,
+                    iconBg = colors.coral.copy(alpha = 0.22f),
+                    iconTint = colors.coral,
+                    titleColor = colors.coral,
+                    onClick = {
+                        soundEngine.playUndoOrDelete()
+                        onDismiss()
+                        actions.onFullFreshInstallReset()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalCadenceColors.current
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = colors.sheetField,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun LabCompactChipButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentBg: Color? = null,
+    accentFg: Color? = null,
+) {
+    val colors = LocalCadenceColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg = accentBg ?: colors.sheetContainer
+    val fg = accentFg ?: MaterialTheme.colorScheme.onSurface
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = bg,
+        modifier = modifier
+            .tactilePressScale(interactionSource = interactionSource)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentFg ?: MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -270,6 +698,9 @@ private fun LabActionPill(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    iconBg: Color? = null,
+    iconTint: Color? = null,
+    titleColor: Color? = null,
 ) {
     val colors = LocalCadenceColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -297,13 +728,13 @@ private fun LabActionPill(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(iconBg ?: MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = iconTint ?: MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -314,7 +745,7 @@ private fun LabActionPill(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = titleColor ?: MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = subtitle,

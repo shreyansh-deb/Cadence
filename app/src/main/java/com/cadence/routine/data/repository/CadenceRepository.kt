@@ -30,7 +30,11 @@ class CadenceRepository(
 
     fun observeAllHabits(): Flow<List<HabitEntity>> = dao.observeAllHabits()
 
+    suspend fun getAllHabitsOnce(): List<HabitEntity> = dao.getAllHabitsOnce()
+
     fun observeAllLogs(): Flow<List<HabitLogEntity>> = dao.observeAllLogs()
+
+    suspend fun getAllLogsOnce(): List<HabitLogEntity> = dao.getAllLogsOnce()
 
     suspend fun getHabitById(habitId: Long): HabitEntity? = dao.getHabitById(habitId)
 
@@ -311,5 +315,75 @@ class CadenceRepository(
             dateKey = dateKey,
         )
         return true
+    }
+
+    suspend fun ensureTestHabit(): HabitEntity {
+        val active = dao.getActiveHabitsOnce()
+        active.firstOrNull()?.let { return it }
+        val all = dao.getAllHabitsOnce()
+        all.firstOrNull()?.let { return it }
+        seedStarterRoutineIfEmpty()
+        return dao.getAllHabitsOnce().first()
+    }
+
+    suspend fun resetAllGracePasses() {
+        shieldDao.resetAllGracePasses()
+    }
+
+    suspend fun resetLogsForDate(date: LocalDate = LocalDate.now()) {
+        dao.deleteLogsForDate(date.toString())
+    }
+
+    suspend fun setHydrationDoubleGoal(
+        date: LocalDate = LocalDate.now(),
+        unitMl: Int = 300,
+    ): HabitEntity {
+        val activeHabits = dao.getActiveHabitsOnce()
+        val hydration = activeHabits.firstOrNull {
+            it.resolvedFrequency() == FrequencyType.INTERVAL
+        } ?: upsertOnboardingHydrationHabit(
+            startTimeMinutes = 8 * 60,
+            endTimeMinutes = 24 * 60,
+            glassSizeMl = unitMl,
+            targetCount = 8,
+            intervalMinutes = 90,
+            strictness = StrictnessTier.GENTLE,
+        )
+        val doubleCount = hydration.targetCount.coerceAtLeast(1) * 2
+        setHabitLogState(
+            habitId = hydration.id,
+            completedCount = doubleCount,
+            isCompleted = true,
+            date = date,
+        )
+        return hydration
+    }
+
+    suspend fun simulateSevenDayStreak(today: LocalDate = LocalDate.now()): HabitEntity {
+        if (dao.getHabitCount() == 0) {
+            seedStarterRoutineIfEmpty()
+        }
+        val active = dao.getActiveHabitsOnce().ifEmpty { dao.getAllHabitsOnce() }
+        val targetHabit = active.firstOrNull { it.resolvedFrequency() == FrequencyType.DAILY }
+            ?: active.first()
+        val targetCount = targetHabit.targetCount.coerceAtLeast(1)
+        for (daysBack in 0L..6L) {
+            val date = today.minusDays(daysBack)
+            if (targetHabit.isScheduledForDate(date)) {
+                setHabitLogState(
+                    habitId = targetHabit.id,
+                    completedCount = targetCount,
+                    isCompleted = true,
+                    date = date,
+                )
+            }
+        }
+        return targetHabit
+    }
+
+    suspend fun clearAllDatabaseData() {
+        dao.deleteAllLogs()
+        dao.deleteAllHabits()
+        shieldDao.deleteAllRules()
     }
 }

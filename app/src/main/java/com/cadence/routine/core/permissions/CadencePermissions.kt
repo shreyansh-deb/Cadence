@@ -49,14 +49,29 @@ data class CadencePermissionSnapshot(
  */
 object CadencePermissions {
 
-    fun snapshot(context: Context): CadencePermissionSnapshot = CadencePermissionSnapshot(
-        notificationsGranted = hasNotificationPermission(context),
-        exactAlarmsGranted = hasExactAlarmPermission(context),
-        fullScreenIntentGranted = hasFullScreenIntentPermission(context),
-        overlayGranted = hasOverlayPermission(context),
-        usageAccessGranted = hasUsageAccessPermission(context),
-        batteryOptimizationExempt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context),
-    )
+    fun snapshot(
+        context: Context,
+        simulateMissing: Boolean = false,
+    ): CadencePermissionSnapshot {
+        if (simulateMissing) {
+            return CadencePermissionSnapshot(
+                notificationsGranted = false,
+                exactAlarmsGranted = false,
+                fullScreenIntentGranted = false,
+                overlayGranted = false,
+                usageAccessGranted = false,
+                batteryOptimizationExempt = false,
+            )
+        }
+        return CadencePermissionSnapshot(
+            notificationsGranted = hasNotificationPermission(context),
+            exactAlarmsGranted = hasExactAlarmPermission(context),
+            fullScreenIntentGranted = hasFullScreenIntentPermission(context),
+            overlayGranted = hasOverlayPermission(context),
+            usageAccessGranted = hasUsageAccessPermission(context),
+            batteryOptimizationExempt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context),
+        )
+    }
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

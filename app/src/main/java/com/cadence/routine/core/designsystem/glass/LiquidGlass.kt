@@ -10,8 +10,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,11 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -38,9 +43,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.data.preferences.GlassStyle
@@ -50,13 +57,14 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import org.intellij.lang.annotations.Language
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class LiquidGlassVariant {
     /** 2-stage Gaussian blur -> non-inverting AGSL refraction, vibrancy, and luminous tint body. */
-    CLEAR_BLURRED,
+    TRANSLUCENT_BLURRED,
 
-    /** Pure crystal-clear 1-stage AGSL optical glass: zero blur, zero milky wash, curved-edge refraction. */
+    /** Ported verbatim from Folio: 1-stage AGSL refraction/aberration + thin clear interior tint + specular rim. */
     CRYSTAL_CLEAR,
 }
 
@@ -84,7 +92,7 @@ fun isLiquidGlassShaderActive(performanceMode: PerformanceMode): Boolean {
 }
 
 /**
- * Records scrolling content into a shared [GraphicsLayer] when optical glass ([GlassStyle.CLEAR] or
+ * Records scrolling content into a shared [GraphicsLayer] when optical glass ([GlassStyle.TRANSLUCENT] or
  * [GlassStyle.LIQUID_GLASS]) is active. Explicitly paints [MaterialTheme.colorScheme.background] inside
  * the recorded layer first so background regions reflect OLED, Dark, Dusk, or Light.
  */
@@ -99,7 +107,7 @@ fun Modifier.liquidGlassBackdropSource(
     val activeBackgroundColor = MaterialTheme.colorScheme.background
     val shouldCapture = enabled ?: (
         captureEnabledByHost &&
-            (glassStyle == GlassStyle.CLEAR || glassStyle == GlassStyle.LIQUID_GLASS) &&
+            (glassStyle == GlassStyle.TRANSLUCENT || glassStyle == GlassStyle.LIQUID_GLASS) &&
             isLiquidGlassShaderActive(motion.performanceMode)
         )
 
@@ -138,18 +146,19 @@ fun Modifier.liquidGlassBackdropSource(
 
 /**
  * Optical backdrop renderer behind foreground controls:
- * - [LiquidGlassVariant.CLEAR_BLURRED] ([GlassStyle.CLEAR]): 2-stage Gaussian blur ([blurRadius], 7–9.dp)
+ * - [LiquidGlassVariant.TRANSLUCENT_BLURRED] ([GlassStyle.TRANSLUCENT]): 2-stage Gaussian blur ([blurRadius], 7–9.dp)
  *   chained into non-inverting AGSL refraction + vibrancy + luminous glass body on API 33+, with low-blur
  *   Haze fallback on API 26–32 / LITE mode.
- * - [LiquidGlassVariant.CRYSTAL_CLEAR] ([GlassStyle.LIQUID_GLASS]): 1-stage pure crystal AGSL optical
- *   refraction (zero Gaussian blur, zero whitish middle wash, subtle edge-only RGB split, and directional
- *   top-left specular rim) on API 33+, with blur-free clear fallback on API 26–32 / LITE mode.
+ * - [LiquidGlassVariant.CRYSTAL_CLEAR] ([GlassStyle.LIQUID_GLASS]): Direct port of Folio's Liquid Glass
+ *   (surfaceLayer crop with 1:1 window-coordinate alignment -> [FOLIO_AGSL_LIQUID_GLASS] -> thin
+ *   clear interior tint -> radial specular rim gleam + linear rim border) on API 33+, with Folio's
+ *   low-opacity fallback on API 26–32 / LITE mode.
  */
 @Composable
 fun LiquidGlassBackdropLayer(
     shape: Shape,
     modifier: Modifier = Modifier,
-    variant: LiquidGlassVariant = LiquidGlassVariant.CLEAR_BLURRED,
+    variant: LiquidGlassVariant = LiquidGlassVariant.TRANSLUCENT_BLURRED,
     cornerRadius: Dp? = null,
     blurRadius: Dp = 8.dp,
     refractionBoost: Float = 0f,
@@ -157,6 +166,7 @@ fun LiquidGlassBackdropLayer(
     hazeState: HazeState? = null,
     backdropState: LiquidBackdropState? = LocalLiquidBackdropState.current,
 ) {
+    val cadenceColors = LocalCadenceColors.current
     val motion = LocalCadenceMotion.current
     val density = LocalDensity.current
     val activeBg = MaterialTheme.colorScheme.background
@@ -165,13 +175,132 @@ fun LiquidGlassBackdropLayer(
     val activeOnBg = MaterialTheme.colorScheme.onBackground
     val isDarkBackdrop = activeBg.luminance() < 0.5f
 
-    val glassTint = when (variant) {
-        LiquidGlassVariant.CLEAR_BLURRED -> tintOverride ?: if (!isDarkBackdrop) {
-            Color.White.copy(alpha = 0.42f)
-        } else {
-            lerp(activeSurface, activeBg, 0.22f).copy(alpha = 0.26f)
+    if (variant == LiquidGlassVariant.CRYSTAL_CLEAR) {
+        val useAgsl = backdropState != null && isLiquidGlassShaderActive(motion.performanceMode)
+        val explicitColor = tintOverride?.takeIf { it.alpha > 0f }
+        val baseSurface = explicitColor ?: cadenceColors.card
+        val interiorAlpha = when {
+            explicitColor != null -> if (isDarkBackdrop) 0.78f else 0.84f
+            isDarkBackdrop -> 0.13f
+            else -> 0.25f
         }
-        LiquidGlassVariant.CRYSTAL_CLEAR -> tintOverride ?: Color.Transparent
+        val interiorTint = baseSurface.copy(alpha = interiorAlpha)
+        val rimGradient = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (isDarkBackdrop) 0.42f else 0.88f),
+                Color.White.copy(alpha = if (isDarkBackdrop) 0.12f else 0.36f),
+                Color.White.copy(alpha = if (isDarkBackdrop) 0.04f else 0.18f),
+                Color.White.copy(alpha = if (isDarkBackdrop) 0.14f else 0.40f),
+            ),
+        )
+
+        val graphicsContext = LocalGraphicsContext.current
+        val surfaceLayer = remember(useAgsl, graphicsContext) {
+            if (useAgsl) graphicsContext.createGraphicsLayer() else null
+        }
+        DisposableEffect(surfaceLayer, graphicsContext) {
+            onDispose {
+                if (surfaceLayer != null) {
+                    graphicsContext.releaseGraphicsLayer(surfaceLayer)
+                }
+            }
+        }
+        val agslHolder = remember(useAgsl) {
+            if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                FolioLiquidGlassShaderHolder()
+            } else {
+                null
+            }
+        }
+        var glassOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+        val clampedBoost = if (motion.animationsEnabled) {
+            refractionBoost.coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val fallbackRadiusDp = cornerRadius ?: 28.dp
+
+        val canRunAgsl = useAgsl &&
+            surfaceLayer != null &&
+            agslHolder != null &&
+            backdropState != null
+
+        val refractionMod = if (canRunAgsl) {
+            val sharedLayer = backdropState!!.graphicsLayer
+            Modifier
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        glassOriginInWindow = coords.boundsInWindow().topLeft
+                    }
+                }
+                .drawWithContent {
+                    val sl = surfaceLayer!!
+                    val holder = agslHolder!!
+                    val w = size.width.roundToInt()
+                    val h = size.height.roundToInt()
+                    val radiusPx = if (shape == CircleShape && cornerRadius == null) {
+                        min(size.width, size.height) * 0.5f
+                    } else {
+                        cornerRadius?.toPx() ?: fallbackRadiusDp.toPx()
+                    }
+                    if (!sharedLayer.isReleased &&
+                        !sl.isReleased &&
+                        w > 2 && h > 2 &&
+                        backdropState.backdropSizePx.width > 2
+                    ) {
+                        val dx = glassOriginInWindow.x - backdropState.backdropOriginInWindow.x
+                        val dy = glassOriginInWindow.y - backdropState.backdropOriginInWindow.y
+                        sl.record(IntSize(w, h)) {
+                            translate(left = -dx, top = -dy) {
+                                drawLayer(sharedLayer)
+                            }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            holder.applyTo(
+                                layer = sl,
+                                width = size.width,
+                                height = size.height,
+                                cornerRadiusPx = radiusPx,
+                                refractionPx = 10.5.dp.toPx() + clampedBoost * 1.5.dp.toPx(),
+                                aberrationPx = 1.4.dp.toPx(),
+                            )
+                        }
+                        drawLayer(sl)
+                    }
+                    // Folio's exact thin clear interior tint over refracted lens + top-left specular gleam
+                    drawRect(color = interiorTint)
+                    drawSpecularRimHighlight(
+                        isDark = isDarkBackdrop,
+                        cornerRadiusPx = radiusPx,
+                    )
+                }
+        } else {
+            Modifier.background(
+                color = baseSurface.copy(
+                    alpha = when {
+                        explicitColor != null -> 0.90f
+                        isDarkBackdrop -> 0.54f
+                        else -> 0.72f
+                    },
+                ),
+                shape = shape,
+            )
+        }
+
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .then(refractionMod)
+                .border(width = 1.dp, brush = rimGradient, shape = shape),
+        )
+        return
+    }
+
+    // TRANSLUCENT_BLURRED (GlassStyle.TRANSLUCENT): untouched 2-stage pipeline + API < 33 fallback
+    val glassTint = tintOverride ?: if (!isDarkBackdrop) {
+        Color.White.copy(alpha = 0.42f)
+    } else {
+        lerp(activeSurface, activeBg, 0.22f).copy(alpha = 0.26f)
     }
 
     val canUseRealShader = backdropState != null && isLiquidGlassShaderActive(motion.performanceMode)
@@ -188,23 +317,14 @@ fun LiquidGlassBackdropLayer(
             0f
         }
 
-        val effect = when (variant) {
-            LiquidGlassVariant.CLEAR_BLURRED -> rememberClearBlurredGlassRenderEffect(
-                size = boxSize,
-                explicitCornerRadiusPx = explicitRadiusPx,
-                blurPx = blurPx,
-                refractionBoost = clampedBoost,
-                isDark = isDarkBackdrop,
-                glassTint = glassTint,
-            )
-            LiquidGlassVariant.CRYSTAL_CLEAR -> rememberCrystalLiquidGlassRenderEffect(
-                size = boxSize,
-                explicitCornerRadiusPx = explicitRadiusPx,
-                refractionBoost = clampedBoost,
-                isDark = isDarkBackdrop,
-                glassTint = glassTint,
-            )
-        }
+        val effect = rememberClearBlurredGlassRenderEffect(
+            size = boxSize,
+            explicitCornerRadiusPx = explicitRadiusPx,
+            blurPx = blurPx,
+            refractionBoost = clampedBoost,
+            isDark = isDarkBackdrop,
+            glassTint = glassTint,
+        )
 
         if (effect != null || boxSize == IntSize.Zero) {
             val lightContrastBorder = if (!isDarkBackdrop) {
@@ -249,37 +369,7 @@ fun LiquidGlassBackdropLayer(
         }
     }
 
-    // API 26–32 or LITE mode fallbacks
-    val directionalRim = Brush.linearGradient(
-        0.0f to Color.White.copy(alpha = if (isDarkBackdrop) 0.44f else 0.80f),
-        0.48f to Color.White.copy(alpha = 0.06f),
-        1.0f to if (isDarkBackdrop) {
-            Color.White.copy(alpha = 0.20f)
-        } else {
-            activeOnBg.copy(alpha = 0.12f)
-        },
-    )
-
-    if (variant == LiquidGlassVariant.CRYSTAL_CLEAR) {
-        // Pure blur-free crystal glass fallback (no Haze blur, no milky interior wash)
-        val crystalFallbackTint = tintOverride?.takeIf { it.alpha > 0f } ?: if (!isDarkBackdrop) {
-            Color.Transparent
-        } else {
-            Color.Black.copy(alpha = 0.10f)
-        }
-        Box(
-            modifier = modifier
-                .clip(shape)
-                .background(crystalFallbackTint)
-                .border(
-                    width = 0.85.dp,
-                    brush = directionalRim,
-                    shape = shape,
-                ),
-        )
-        return
-    }
-
+    // API 26–32 or LITE mode fallback for TRANSLUCENT
     val fallbackTint = tintOverride ?: if (!isDarkBackdrop) {
         lerp(Color.White, activePrimary, 0.04f).copy(
             alpha = if (motion.performanceMode == PerformanceMode.LITE) 0.56f else 0.44f,
@@ -294,6 +384,16 @@ fun LiquidGlassBackdropLayer(
         0.0f to Color.White.copy(alpha = if (isDarkBackdrop) 0.10f else 0.24f),
         0.55f to Color.Transparent,
         1.0f to Color.Transparent,
+    )
+
+    val directionalRim = Brush.linearGradient(
+        0.0f to Color.White.copy(alpha = if (isDarkBackdrop) 0.44f else 0.80f),
+        0.48f to Color.White.copy(alpha = 0.06f),
+        1.0f to if (isDarkBackdrop) {
+            Color.White.copy(alpha = 0.20f)
+        } else {
+            activeOnBg.copy(alpha = 0.12f)
+        },
     )
 
     val liveFallbackBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -327,15 +427,77 @@ fun LiquidGlassBackdropLayer(
     )
 }
 
+private fun ContentDrawScope.drawSpecularRimHighlight(
+    isDark: Boolean,
+    cornerRadiusPx: Float,
+) {
+    val r = cornerRadiusPx.coerceIn(1f, min(size.width, size.height) * 0.5f)
+    val gleam = Brush.radialGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) 0.16f else 0.42f),
+            Color.Transparent,
+        ),
+        center = Offset(size.width * 0.14f, size.height * 0.10f),
+        radius = min(size.width, size.height) * 1.15f,
+    )
+    drawRoundRect(
+        brush = gleam,
+        cornerRadius = CornerRadius(r, r),
+        style = Stroke(width = 1.25.dp.toPx()),
+    )
+}
+
 private val liquidGlassShaderSupported: Boolean by lazy {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         false
     } else {
         runCatching {
-            RuntimeShader(CLEAR_BLURRED_GLASS_AGSL)
-            RuntimeShader(CRYSTAL_LIQUID_GLASS_AGSL)
+            RuntimeShader(TRANSLUCENT_GLASS_AGSL)
+            RuntimeShader(FOLIO_AGSL_LIQUID_GLASS)
             true
         }.getOrDefault(false)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class FolioLiquidGlassShaderHolder {
+    private val shader = RuntimeShader(FOLIO_AGSL_LIQUID_GLASS)
+    private var cachedWidth = -1f
+    private var cachedHeight = -1f
+    private var cachedRadius = -1f
+    private var cachedRefractionPx = -1f
+    private var cachedAberrationPx = -1f
+    private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun applyTo(
+        layer: GraphicsLayer,
+        width: Float,
+        height: Float,
+        cornerRadiusPx: Float,
+        refractionPx: Float,
+        aberrationPx: Float,
+    ) {
+        if (
+            width != cachedWidth ||
+            height != cachedHeight ||
+            cornerRadiusPx != cachedRadius ||
+            refractionPx != cachedRefractionPx ||
+            aberrationPx != cachedAberrationPx ||
+            cachedEffect == null
+        ) {
+            shader.setFloatUniform("size", width, height)
+            shader.setFloatUniform("cornerRadius", cornerRadiusPx)
+            shader.setFloatUniform("refractionPx", refractionPx)
+            shader.setFloatUniform("aberrationPx", aberrationPx)
+            cachedEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+                .asComposeRenderEffect()
+            cachedWidth = width
+            cachedHeight = height
+            cachedRadius = cornerRadiusPx
+            cachedRefractionPx = refractionPx
+            cachedAberrationPx = aberrationPx
+        }
+        layer.renderEffect = cachedEffect
     }
 }
 
@@ -350,7 +512,7 @@ private fun rememberClearBlurredGlassRenderEffect(
     glassTint: Color,
 ): androidx.compose.ui.graphics.RenderEffect? {
     val shader = remember {
-        runCatching { RuntimeShader(CLEAR_BLURRED_GLASS_AGSL) }.getOrNull()
+        runCatching { RuntimeShader(TRANSLUCENT_GLASS_AGSL) }.getOrNull()
     } ?: return null
     if (size.width <= 0 || size.height <= 0) return null
 
@@ -395,56 +557,8 @@ private fun rememberClearBlurredGlassRenderEffect(
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun rememberCrystalLiquidGlassRenderEffect(
-    size: IntSize,
-    explicitCornerRadiusPx: Float,
-    refractionBoost: Float,
-    isDark: Boolean,
-    glassTint: Color,
-): androidx.compose.ui.graphics.RenderEffect? {
-    val shader = remember {
-        runCatching { RuntimeShader(CRYSTAL_LIQUID_GLASS_AGSL) }.getOrNull()
-    } ?: return null
-    if (size.width <= 0 || size.height <= 0) return null
-
-    val width = size.width.toFloat()
-    val height = size.height.toFloat()
-    val resolvedCornerRadius = if (explicitCornerRadiusPx > 0f) {
-        explicitCornerRadiusPx
-    } else {
-        minOf(width, height) * 0.5f
-    }
-
-    return remember(
-        shader,
-        size,
-        resolvedCornerRadius,
-        refractionBoost,
-        isDark,
-        glassTint,
-    ) {
-        runCatching {
-            shader.setFloatUniform("size", width, height)
-            shader.setFloatUniform("cornerRadius", resolvedCornerRadius)
-            shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-            shader.setFloatUniform("refractionBoost", refractionBoost)
-            shader.setFloatUniform(
-                "glassTint",
-                glassTint.red,
-                glassTint.green,
-                glassTint.blue,
-                glassTint.alpha,
-            )
-            // Pure 1-stage optical crystal glass shader directly on backdropLayer (zero blur)
-            RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-        }.getOrNull()
-    }
-}
-
 @Language("AGSL")
-private const val CLEAR_BLURRED_GLASS_AGSL = """
+private const val TRANSLUCENT_GLASS_AGSL = """
 uniform shader content;
 uniform float2 size;
 uniform float cornerRadius;
@@ -524,74 +638,54 @@ half4 main(float2 fragCoord) {
 """
 
 @Language("AGSL")
-private const val CRYSTAL_LIQUID_GLASS_AGSL = """
+private const val FOLIO_AGSL_LIQUID_GLASS = """
 uniform shader content;
 uniform float2 size;
 uniform float cornerRadius;
-uniform float isDark;
-uniform float refractionBoost;
-uniform float4 glassTint;
+uniform float refractionPx;
+uniform float aberrationPx;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-float2 calcNormal(float2 p, float2 b, float r) {
-    float2 e = float2(1.0, 0.0);
-    float dx = sdRoundedBox(p + e.xy, b, r) - sdRoundedBox(p - e.xy, b, r);
-    float dy = sdRoundedBox(p + e.yx, b, r) - sdRoundedBox(p - e.yx, b, r);
-    float2 g = float2(dx, dy);
-    float len = length(g);
-    return len > 0.0001 ? g / len : float2(0.0, -1.0);
-}
-
 half4 main(float2 fragCoord) {
-    float2 halfSize = max(size * 0.5, float2(1.0));
-    float radius = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
-    float2 p = fragCoord - halfSize;
+    float2 halfSize = size * 0.5;
+    float maxR = min(halfSize.x, halfSize.y);
+    float r = clamp(cornerRadius, 1.0, maxR);
+    float2 centered = fragCoord - halfSize;
+    float d = sdRoundedBox(centered, halfSize, r);
 
-    float d = sdRoundedBox(p, halfSize, radius);
-    float2 n = calcNormal(p, halfSize, radius);
-
-    // Strictly monotonic outer-rim optical refraction (rimDisp * 2.0 < bevelWidth -> zero pixel inversion)
-    float minDim = max(min(size.x, size.y), 2.0);
-    float bevelWidth = clamp(minDim * 0.28, 15.0, 22.0);
-    float edgeT = clamp(1.0 - (-d / bevelWidth), 0.0, 1.0);
-
-    float boost = clamp(refractionBoost, 0.0, 1.0);
-    float2 centerPull = (p / halfSize) * (-1.4 - boost * 0.9);
-    float rimDisp = (edgeT <= 0.001 ? 0.0 : (edgeT * edgeT)) * (6.8 + boost * 0.9);
-
-    float2 minBound = float2(1.0);
-    float2 maxBound = max(size - float2(1.0), float2(1.5));
-    float2 uv = clamp(fragCoord - n * rimDisp + centerPull, minBound, maxBound);
-
-    // Edge-only RGB chromatic dispersion (0.0 across the transparent center)
-    float chroma = (edgeT <= 0.001 ? 0.0 : pow(max(edgeT, 0.0001), 2.8)) * (1.25 + boost * 0.25);
-    half rChan = content.eval(clamp(uv + n * chroma, minBound, maxBound)).r;
-    half gChan = content.eval(uv).g;
-    half bChan = content.eval(clamp(uv - n * chroma, minBound, maxBound)).b;
-    half3 col = half3(rChan, gChan, bChan);
-
-    // Apply optional colored tint ONLY when supplied (alpha 0.0 -> zero milky wash in middle)
-    if (glassTint.a > 0.001) {
-        col = mix(col, half3(glassTint.rgb), half(glassTint.a));
+    if (d > 0.75) {
+        return half4(0.0);
     }
 
-    // Subtle edge-only optical glass Fresnel glint (0.0 in the interior)
-    float rimFresnel = (edgeT <= 0.001 ? 0.0 : pow(max(edgeT, 0.0001), 3.4)) * (isDark > 0.5 ? 0.065 : 0.10);
+    float rimSpan = clamp(min(size.x, size.y) * 0.36, 8.0, 28.0);
+    float edgeDepth = clamp((-d) / rimSpan, 0.0, 1.0);
+    float rimCurve = pow(1.0 - edgeDepth, 2.2);
 
-    // Razor-thin (1.2-1.8px) directional top-left specular rim highlight + bottom-right counter bounce
-    float rimEdge = smoothstep(2.2, 0.0, -d);
-    float2 lightDir = float2(-0.6, -0.8);
-    float topArcRaw = max(dot(n, lightDir), 0.0);
-    float botArcRaw = max(dot(n, -lightDir), 0.0);
-    float topSpec = (topArcRaw <= 0.001 ? 0.0 : pow(max(topArcRaw, 0.0001), 2.6)) * (isDark > 0.5 ? 0.65 : 0.80);
-    float botBounce = (botArcRaw <= 0.001 ? 0.0 : pow(max(botArcRaw, 0.0001), 3.0)) * 0.24;
-    float rimIntensity = rimEdge * (topSpec + botBounce + 0.06) * (1.0 + boost * 0.22);
+    float eps = 1.0;
+    float nx = sdRoundedBox(centered + float2(eps, 0.0), halfSize, r)
+             - sdRoundedBox(centered - float2(eps, 0.0), halfSize, r);
+    float ny = sdRoundedBox(centered + float2(0.0, eps), halfSize, r)
+             - sdRoundedBox(centered - float2(0.0, eps), halfSize, r);
+    float2 n = float2(nx, ny);
+    float nLen = length(n);
+    float2 dir = nLen > 0.0001 ? (n / nLen) : float2(0.0);
 
-    half3 finalRgb = clamp(col + half3(half(rimFresnel + rimIntensity)), half3(0.0), half3(1.0));
-    return half4(finalRgb, half(1.0));
+    float2 baseUv = fragCoord - dir * (rimCurve * refractionPx);
+    float2 caShift = dir * (rimCurve * aberrationPx);
+
+    float2 pR = clamp(baseUv + caShift, float2(0.5), size - float2(0.5));
+    float2 pG = clamp(baseUv, float2(0.5), size - float2(0.5));
+    float2 pB = clamp(baseUv - caShift, float2(0.5), size - float2(0.5));
+
+    half4 cG = content.eval(pG);
+    half rChan = content.eval(pR).r;
+    half bChan = content.eval(pB).b;
+
+    float aa = clamp(0.75 - d, 0.0, 1.0);
+    return half4(rChan * aa, cG.g * aa, bChan * aa, cG.a * aa);
 }
 """

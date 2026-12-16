@@ -31,7 +31,7 @@ enum class ThemeMode(val displayName: String, val shortLabel: String) {
 }
 
 enum class AccentPalette(val displayName: String) {
-    ORION("Orion"),
+    IRIS("Iris"),
     OCEAN("Ocean"),
     FOREST("Forest"),
     SUNSET("Sunset"),
@@ -47,7 +47,7 @@ enum class AppFont(val displayName: String, val subtitle: String) {
 
 enum class GlassStyle(val displayName: String) {
     SOLID("Solid"),
-    CLEAR("Clear"),
+    TRANSLUCENT("Translucent"),
     LIQUID_GLASS("Liquid Glass"),
 }
 
@@ -74,10 +74,10 @@ enum class SoundProfile(val displayName: String) {
 @Immutable
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.OLED,
-    val accentPalette: AccentPalette = AccentPalette.ORION,
+    val accentPalette: AccentPalette = AccentPalette.IRIS,
     val useDynamicColor: Boolean = false,
     val appFont: AppFont = AppFont.PLUS_JAKARTA,
-    val glassStyle: GlassStyle = GlassStyle.CLEAR,
+    val glassStyle: GlassStyle = GlassStyle.TRANSLUCENT,
     val dockStyle: DockStyle = DockStyle.PILL,
     val dockScale: Float = 1.0f,
     val fontScale: Float = 1.0f,
@@ -100,6 +100,7 @@ data class UserPreferences(
     val lastNotifiedVersion: String = "",
     val skippedVersion: String = "",
     val lastUpdateCheckEpochMs: Long = 0L,
+    val simulateMissingPermissions: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -132,6 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_NOTIFIED_VERSION = stringPreferencesKey("last_notified_version")
         val SKIPPED_VERSION = stringPreferencesKey("skipped_version")
         val LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
+        val SIMULATE_MISSING_PERMISSIONS = booleanPreferencesKey("simulate_missing_permissions")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.cadenceDataStore.data
@@ -176,7 +178,7 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun cycleGlassStyle(): GlassStyle {
-        var nextStyle = GlassStyle.CLEAR
+        var nextStyle = GlassStyle.TRANSLUCENT
         context.cadenceDataStore.edit { prefs ->
             val current = parseGlassStyle(prefs[Keys.GLASS_STYLE])
             val entries = GlassStyle.entries
@@ -301,6 +303,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.cadenceDataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH_MS] = epochMs }
     }
 
+    suspend fun setSimulateMissingPermissions(enabled: Boolean) {
+        context.cadenceDataStore.edit { it[Keys.SIMULATE_MISSING_PERMISSIONS] = enabled }
+    }
+
     suspend fun completeOnboarding(showHydrationSpotlight: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = true
@@ -322,10 +328,16 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun clearAllForFreshInstall() {
+        context.cadenceDataStore.edit { prefs ->
+            prefs.clear()
+        }
+    }
+
     private fun mapPreferences(prefs: Preferences): UserPreferences {
         return UserPreferences(
             themeMode = parseEnum(prefs[Keys.THEME_MODE], ThemeMode.OLED),
-            accentPalette = parseEnum(prefs[Keys.ACCENT_PALETTE], AccentPalette.ORION),
+            accentPalette = Companion.parseAccentPalette(prefs[Keys.ACCENT_PALETTE]),
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             appFont = parseEnum(prefs[Keys.APP_FONT], AppFont.PLUS_JAKARTA),
             glassStyle = parseGlassStyle(prefs[Keys.GLASS_STYLE]),
@@ -351,6 +363,7 @@ class UserPreferencesRepository(private val context: Context) {
             lastNotifiedVersion = prefs[Keys.LAST_NOTIFIED_VERSION].orEmpty(),
             skippedVersion = prefs[Keys.SKIPPED_VERSION].orEmpty(),
             lastUpdateCheckEpochMs = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L,
+            simulateMissingPermissions = prefs[Keys.SIMULATE_MISSING_PERMISSIONS] ?: false,
         )
     }
 
@@ -362,14 +375,21 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     companion object {
+        fun parseAccentPalette(raw: String?): AccentPalette {
+            return when (raw) {
+                "ORION", null -> AccentPalette.IRIS
+                else -> runCatching { enumValueOf<AccentPalette>(raw) }.getOrDefault(AccentPalette.IRIS)
+            }
+        }
+
         fun parseGlassStyle(raw: String?): GlassStyle {
             return when (raw) {
-                "FROSTED" -> GlassStyle.CLEAR
+                "FROSTED", "CLEAR" -> GlassStyle.TRANSLUCENT
                 "TRANSPARENT" -> GlassStyle.LIQUID_GLASS
                 else -> if (raw == null) {
-                    GlassStyle.CLEAR
+                    GlassStyle.TRANSLUCENT
                 } else {
-                    runCatching { enumValueOf<GlassStyle>(raw) }.getOrDefault(GlassStyle.CLEAR)
+                    runCatching { enumValueOf<GlassStyle>(raw) }.getOrDefault(GlassStyle.TRANSLUCENT)
                 }
             }
         }

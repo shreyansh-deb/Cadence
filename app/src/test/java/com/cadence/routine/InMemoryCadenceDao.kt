@@ -74,6 +74,9 @@ class InMemoryCadenceDao : CadenceDao {
     override fun observeAllLogs(): Flow<List<HabitLogEntity>> =
         logsFlow.map { list -> list.sortedByDescending { it.dateKey } }
 
+    override suspend fun getAllLogsOnce(): List<HabitLogEntity> =
+        logsFlow.value.sortedByDescending { it.dateKey }
+
     override fun observeLogsForDate(dateKey: String): Flow<List<HabitLogEntity>> =
         logsFlow.map { list -> list.filter { it.dateKey == dateKey } }
 
@@ -99,6 +102,18 @@ class InMemoryCadenceDao : CadenceDao {
         return assignedId
     }
 
+    override suspend fun deleteLogsForDate(dateKey: String) {
+        logsFlow.value = logsFlow.value.filterNot { it.dateKey == dateKey }
+    }
+
+    override suspend fun deleteAllLogs() {
+        logsFlow.value = emptyList()
+    }
+
+    override suspend fun deleteAllHabits() {
+        habitsFlow.value = emptyList()
+        logsFlow.value = emptyList()
+    }
 }
 
 class InMemoryShieldRuleDao : ShieldRuleDao {
@@ -160,5 +175,19 @@ class InMemoryShieldRuleDao : ShieldRuleDao {
                 existing
             }
         }
+    }
+
+    override suspend fun resetAllGracePasses() {
+        rulesFlow.value = rulesFlow.value.map { existing ->
+            existing.copy(
+                gracePassUntilEpochMs = 0L,
+                gracePassesUsedToday = 0,
+                gracePassDateKey = "",
+            )
+        }
+    }
+
+    override suspend fun deleteAllRules() {
+        rulesFlow.value = emptyList()
     }
 }

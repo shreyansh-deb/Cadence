@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.components.tactilePressScale
+import com.cadence.routine.data.local.HabitColorTone
 
 /**
  * Shared 6-row Android permission checklist used inside Onboarding Page 5
@@ -56,8 +58,50 @@ fun PermissionsHubRows(
     onRestrictedAttempted: ((RestrictedPermissionTarget) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val colors = LocalCadenceColors.current
 
     Column(modifier = modifier) {
+        if (!snapshot.overlayGranted) {
+            val roseTone = colors.tonalBento(HabitColorTone.ROSE)
+            val bannerInteraction = remember { MutableInteractionSource() }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = roseTone.start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp)
+                    .tactilePressScale(interactionSource = bannerInteraction)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(
+                        interactionSource = bannerInteraction,
+                        indication = null,
+                    ) {
+                        soundEngine.playSoftTap()
+                        onRestrictedAttempted?.invoke(RestrictedPermissionTarget.OVERLAY)
+                        CadencePermissions.openOverlaySettings(context)
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = null,
+                        tint = roseTone.onContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Grant Display Over Apps to make Lockdown 100% un-bypassable over Home, Back, and Recents.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = roseTone.onContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         PermissionItemRow(
             title = "Notifications",
             subtitle = "Shows gentle reminders, alarm controls, and habit check-ins.",

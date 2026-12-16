@@ -180,7 +180,7 @@ fun tonalBentoSpecFor(tone: HabitColorTone, isDark: Boolean): TonalBentoSpec {
 }
 
 fun accentSpecFor(palette: AccentPalette): AccentSpec = when (palette) {
-    AccentPalette.ORION -> AccentSpec(
+    AccentPalette.IRIS -> AccentSpec(
         darkPrimary = Color(0xFFB4B8FF),
         darkOnPrimary = Color(0xFF181A45),
         darkPrimaryContainer = Color(0xFF4347C7),

@@ -50,4 +50,10 @@ interface ShieldRuleDao {
         usedToday: Int,
         dateKey: String,
     )
+
+    @Query("UPDATE shield_rules SET gracePassUntilEpochMs = 0, gracePassesUsedToday = 0, gracePassDateKey = ''")
+    suspend fun resetAllGracePasses()
+
+    @Query("DELETE FROM shield_rules")
+    suspend fun deleteAllRules()
 }

@@ -233,6 +233,7 @@ fun OnboardingScreen(
 
                         4 -> PermissionsHubPage(
                             soundEngine = soundEngine,
+                            simulateMissingPermissions = preferences.simulateMissingPermissions,
                             onOpenRestrictedGuide = { target -> restrictedGuideTarget = target },
                         )
                     }
@@ -1690,21 +1691,35 @@ private fun OnboardingStepperButton(
 @Composable
 private fun PermissionsHubPage(
     soundEngine: CadenceSoundEngine,
+    simulateMissingPermissions: Boolean,
     onOpenRestrictedGuide: (RestrictedPermissionTarget) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = LocalCadenceColors.current
 
-    var permissionSnapshot by remember { mutableStateOf(CadencePermissions.snapshot(context)) }
+    var permissionSnapshot by remember {
+        mutableStateOf(
+            CadencePermissions.snapshot(context, simulateMissing = simulateMissingPermissions),
+        )
+    }
+    LaunchedEffect(simulateMissingPermissions) {
+        permissionSnapshot = CadencePermissions.snapshot(
+            context = context,
+            simulateMissing = simulateMissingPermissions,
+        )
+    }
     var pendingRestrictedTarget by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
     var returnedRestrictedStillDenied by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
     var lastPromptStartMs by remember { mutableStateOf(0L) }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, simulateMissingPermissions) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val updated = CadencePermissions.snapshot(context)
+                val updated = CadencePermissions.snapshot(
+                    context = context,
+                    simulateMissing = simulateMissingPermissions,
+                )
                 permissionSnapshot = updated
                 val attempted = pendingRestrictedTarget
                 if (attempted != null) {
@@ -1724,7 +1739,10 @@ private fun PermissionsHubPage(
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        permissionSnapshot = CadencePermissions.snapshot(context)
+        permissionSnapshot = CadencePermissions.snapshot(
+            context = context,
+            simulateMissing = simulateMissingPermissions,
+        )
         val elapsedMs = System.currentTimeMillis() - lastPromptStartMs
         if (!granted && elapsedMs < 180L) {
             CadencePermissions.openAppNotificationSettings(context)

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -162,6 +163,19 @@ class CadenceSoundEngine(
     fun playProfileSignaturePreview(profile: SoundProfile) {
         soundProfile = profile
         play(SfxKey.PROFILE_SIGNATURE, profile)
+    }
+
+    suspend fun rebuildSoundCache(): Int = withContext(Dispatchers.IO) {
+        val dir = File(appContext.cacheDir, "cadence_sfx_v4")
+        val existingIds = soundIdTable.values.toSet()
+        loadedSoundIds.removeAll(existingIds)
+        existingIds.forEach { id -> runCatching { soundPool.unload(id) } }
+        soundIdTable.clear()
+        if (dir.exists()) {
+            runCatching { dir.deleteRecursively() }
+        }
+        prepareAndLoadAllProfiles()
+        soundIdTable.size
     }
 
     fun release() {

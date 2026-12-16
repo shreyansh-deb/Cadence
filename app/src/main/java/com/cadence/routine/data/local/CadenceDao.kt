@@ -46,6 +46,9 @@ interface CadenceDao {
     @Query("SELECT * FROM habit_logs ORDER BY dateKey DESC")
     fun observeAllLogs(): Flow<List<HabitLogEntity>>
 
+    @Query("SELECT * FROM habit_logs ORDER BY dateKey DESC")
+    suspend fun getAllLogsOnce(): List<HabitLogEntity>
+
     @Query("SELECT * FROM habit_logs WHERE dateKey = :dateKey")
     fun observeLogsForDate(dateKey: String): Flow<List<HabitLogEntity>>
 
@@ -57,4 +60,13 @@ interface CadenceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLog(log: HabitLogEntity): Long
+
+    @Query("DELETE FROM habit_logs WHERE dateKey = :dateKey")
+    suspend fun deleteLogsForDate(dateKey: String)
+
+    @Query("DELETE FROM habit_logs")
+    suspend fun deleteAllLogs()
+
+    @Query("DELETE FROM habits")
+    suspend fun deleteAllHabits()
 }

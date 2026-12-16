@@ -174,7 +174,7 @@ object DockPhysics {
 /**
  * Flagship thumb-draggable floating bottom navigation pill featuring continuous spring physics,
  * velocity-driven liquid squash-and-stretch, magnetic tab detents, proximity icon micro-interactions,
- * and full compatibility across SOLID, CLEAR, and 2-stage LIQUID_GLASS surfaces.
+ * and full compatibility across SOLID, TRANSLUCENT, and LIQUID_GLASS surfaces.
  */
 @Composable
 fun FloatingAdaptiveDock(
@@ -194,7 +194,7 @@ fun FloatingAdaptiveDock(
     val clampedScale = dockScale.coerceIn(0.85f, 1.15f)
     val activeBg = MaterialTheme.colorScheme.background
     val isDarkBackdrop = activeBg.luminance() < 0.5f
-    val isOpticalGlass = glassStyle == GlassStyle.CLEAR || glassStyle == GlassStyle.LIQUID_GLASS
+    val isOpticalGlass = glassStyle == GlassStyle.TRANSLUCENT || glassStyle == GlassStyle.LIQUID_GLASS
     val isCrystalGlass = glassStyle == GlassStyle.LIQUID_GLASS
 
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
@@ -256,12 +256,12 @@ fun FloatingAdaptiveDock(
         targetValue = when {
             isTouching && motion.animationsEnabled -> when (glassStyle) {
                 GlassStyle.SOLID -> 18.dp
-                GlassStyle.CLEAR -> if (isDarkBackdrop) 14.dp else 11.dp
+                GlassStyle.TRANSLUCENT -> if (isDarkBackdrop) 14.dp else 11.dp
                 GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 12.dp else 9.dp
             }
             else -> when (glassStyle) {
                 GlassStyle.SOLID -> 14.dp
-                GlassStyle.CLEAR -> if (isDarkBackdrop) 10.dp else 8.dp
+                GlassStyle.TRANSLUCENT -> if (isDarkBackdrop) 10.dp else 8.dp
                 GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) 9.dp else 7.dp
             }
         },
@@ -286,7 +286,7 @@ fun FloatingAdaptiveDock(
     val trackVerticalPad = (6f * clampedScale).dp
     val primaryAccent = MaterialTheme.colorScheme.primary
 
-    // Single-pass inner lens highlight on CLEAR & LIQUID_GLASS (zero second backdrop capture)
+    // Single-pass inner lens highlight on TRANSLUCENT & LIQUID_GLASS (zero second backdrop capture)
     val restingLensColor = when (glassStyle) {
         GlassStyle.LIQUID_GLASS -> if (isDarkBackdrop) {
             lerp(Color.White, primaryAccent, 0.30f).copy(alpha = 0.14f)

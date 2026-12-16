@@ -78,6 +78,15 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <service
+            android:name=".core.alarm.ReminderFreezeWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Watches Android ringer mode changes so reminders paused during Silent or Vibrate automatically resume when Ringing returns." />
+        </service>
+
+        <service
             android:name=".core.shield.FocusShieldService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

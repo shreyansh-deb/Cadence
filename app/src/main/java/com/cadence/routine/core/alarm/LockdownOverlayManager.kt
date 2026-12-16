@@ -1,11 +1,13 @@
 package com.cadence.routine.core.alarm
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -24,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -56,9 +61,9 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /**
- * Attaches and manages a full-screen [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY]
- * Lockdown takeover pinned above all apps, Home launcher, and Recents until the user completes
- * the 3-second hold pill (or 1-second intentional snooze hold).
+ * Attaches and manages an opaque, focus-locking [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY]
+ * Lockdown takeover pinned above all apps, Home launcher, notification shade, and Recents until the
+ * user completes the 3-second hold pill (or 1-second intentional snooze hold).
  */
 class LockdownOverlayManager(private val context: Context) {
 
@@ -67,27 +72,64 @@ class LockdownOverlayManager(private val context: Context) {
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
     private var rootContainer: LockdownOverlayFrameLayout? = null
+    private var currentLayoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var activeHabitId: Long = -1L
     private var activeIsTestTrigger: Boolean = false
+    private var onFocusLostCallback: (() -> Unit)? = null
 
     val isShowing: Boolean
         get() = rootContainer != null
 
+    fun isAttachedAndVisible(): Boolean {
+        val frame = rootContainer ?: return false
+        return frame.isAttachedToWindow && frame.visibility == View.VISIBLE
+    }
+
+    fun hasWindowFocus(): Boolean {
+        return rootContainer?.hasWindowFocus() == true
+    }
+
+    fun reinforceFrontLock() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { reinforceFrontLock() }
+            return
+        }
+        val frame = rootContainer ?: return
+        val params = currentLayoutParams ?: return
+        val wm = windowManager ?: return
+        if (!frame.isAttachedToWindow) return
+
+        closeSystemDialogsSafely()
+        applyImmersiveOverlayMode(frame)
+        frame.requestFocus()
+        runCatching { wm.updateViewLayout(frame, params) }
+    }
+
     fun show(
         habitId: Long,
         isTestTrigger: Boolean,
+        onFocusLost: (() -> Unit)? = null,
         onDismissFinished: () -> Unit,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { show(habitId, isTestTrigger, onDismissFinished) }
+            mainHandler.post { show(habitId, isTestTrigger, onFocusLost, onDismissFinished) }
             return
         }
         val wm = windowManager ?: return
         val app = appContext as? CadenceApplication ?: return
         val container = app.container
 
-        if (rootContainer != null && activeHabitId == habitId && activeIsTestTrigger == isTestTrigger) {
+        onFocusLostCallback = onFocusLost
+
+        val existingFrame = rootContainer
+        if (
+            existingFrame != null &&
+            existingFrame.isAttachedToWindow &&
+            activeHabitId == habitId &&
+            activeIsTestTrigger == isTestTrigger
+        ) {
+            reinforceFrontLock()
             return
         }
         dismissInternal()
@@ -96,10 +138,18 @@ class LockdownOverlayManager(private val context: Context) {
         activeIsTestTrigger = isTestTrigger
 
         val owner = OverlayLifecycleOwner()
-        val frame = LockdownOverlayFrameLayout(appContext).apply {
+        val frame = LockdownOverlayFrameLayout(
+            context = appContext,
+            onReapplyImmersive = { view -> applyImmersiveOverlayMode(view) },
+            onFocusLost = {
+                closeSystemDialogsSafely()
+                onFocusLostCallback?.invoke()
+            },
+        ).apply {
             isFocusable = true
             isFocusableInTouchMode = true
             keepScreenOn = true
+            setBackgroundColor(android.graphics.Color.BLACK)
         }
 
         val composeView = ComposeView(appContext).apply {
@@ -209,14 +259,15 @@ class LockdownOverlayManager(private val context: Context) {
         val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_FULLSCREEN
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             flags,
-            PixelFormat.TRANSLUCENT,
+            PixelFormat.OPAQUE,
         ).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
@@ -228,6 +279,10 @@ class LockdownOverlayManager(private val context: Context) {
 
         val attached = runCatching {
             wm.addView(frame, params)
+            frame.setOnApplyWindowInsetsListener { v, insets ->
+                applyImmersiveOverlayMode(v)
+                insets
+            }
             frame.post {
                 applyImmersiveOverlayMode(frame)
                 frame.requestFocus()
@@ -237,6 +292,7 @@ class LockdownOverlayManager(private val context: Context) {
 
         if (attached) {
             rootContainer = frame
+            currentLayoutParams = params
             lifecycleOwner = owner
             _overlayActiveFlow.value = true
         } else {
@@ -256,9 +312,11 @@ class LockdownOverlayManager(private val context: Context) {
         val frame = rootContainer
         val owner = lifecycleOwner
         rootContainer = null
+        currentLayoutParams = null
         lifecycleOwner = null
         activeHabitId = -1L
         activeIsTestTrigger = false
+        onFocusLostCallback = null
         _overlayActiveFlow.value = false
 
         if (frame != null) {
@@ -268,8 +326,22 @@ class LockdownOverlayManager(private val context: Context) {
         }
     }
 
+    private fun closeSystemDialogsSafely() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            @Suppress("DEPRECATION")
+            runCatching {
+                appContext.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+            }
+        }
+    }
+
     private fun applyImmersiveOverlayMode(view: View) {
         runCatching {
+            ViewCompat.getWindowInsetsController(view)?.let { compat ->
+                compat.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                compat.hide(WindowInsetsCompat.Type.systemBars())
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 view.windowInsetsController?.let { controller ->
                     controller.systemBarsBehavior =
@@ -290,12 +362,58 @@ class LockdownOverlayManager(private val context: Context) {
         }
     }
 
-    private class LockdownOverlayFrameLayout(context: Context) : FrameLayout(context) {
+    private class LockdownOverlayFrameLayout(
+        context: Context,
+        private val onReapplyImmersive: (View) -> Unit,
+        private val onFocusLost: () -> Unit,
+    ) : FrameLayout(context) {
+
+        private fun isBlockedKey(keyCode: Int): Boolean {
+            return keyCode == KeyEvent.KEYCODE_BACK ||
+                keyCode == KeyEvent.KEYCODE_APP_SWITCH ||
+                keyCode == KeyEvent.KEYCODE_MENU ||
+                keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+        }
+
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_APP_SWITCH) {
+            if (isBlockedKey(event.keyCode)) {
                 return true
             }
             return super.dispatchKeyEvent(event)
+        }
+
+        override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+            if (isBlockedKey(keyCode)) {
+                return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+
+        override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+            if (isBlockedKey(keyCode)) {
+                return true
+            }
+            return super.onKeyUp(keyCode, event)
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+            onReapplyImmersive(this)
+            return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            if (!hasWindowFocus) {
+                onFocusLost()
+                post {
+                    onReapplyImmersive(this)
+                    requestFocus()
+                }
+            } else {
+                onReapplyImmersive(this)
+            }
         }
     }
 

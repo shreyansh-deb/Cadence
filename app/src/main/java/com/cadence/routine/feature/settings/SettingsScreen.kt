@@ -79,7 +79,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cadence.routine.BuildConfig
+import com.cadence.routine.core.alarm.FrozenReminderQueue
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.FourLeafCloverShape
 import com.cadence.routine.core.designsystem.LocalCadenceColors
@@ -152,6 +154,7 @@ fun SettingsScreen(
     onOpenUpdateSheet: () -> Unit = {},
     onSimulateUpdateSheet: () -> Unit = {},
     onTriggerUpdateNotification: () -> Unit = {},
+    developerLabActions: DeveloperLabActions = DeveloperLabActions(),
     onReplayTutorial: () -> Unit,
     onResetPreferences: () -> Unit,
     onShowSnackbar: (CadenceSnackbarData) -> Unit,
@@ -167,22 +170,51 @@ fun SettingsScreen(
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
     var showDeveloperLabSheet by remember { mutableStateOf(false) }
-    var permissionSnapshot by remember { mutableStateOf(CadencePermissions.snapshot(context)) }
+    var previewRestrictedGuideTarget by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
+    val frozenEntries by remember { FrozenReminderQueue.observe(context) }.collectAsStateWithLifecycle()
+    var permissionSnapshot by remember {
+        mutableStateOf(
+            CadencePermissions.snapshot(
+                context = context,
+                simulateMissing = preferences.simulateMissingPermissions,
+            ),
+        )
+    }
     var lastVolumeNotch by remember { mutableIntStateOf(-1) }
 
-    DisposableEffect(lifecycleOwner) {
+    LaunchedEffect(preferences.simulateMissingPermissions) {
+        permissionSnapshot = CadencePermissions.snapshot(
+            context = context,
+            simulateMissing = preferences.simulateMissingPermissions,
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, preferences.simulateMissingPermissions) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permissionSnapshot = CadencePermissions.snapshot(context)
+                permissionSnapshot = CadencePermissions.snapshot(
+                    context = context,
+                    simulateMissing = preferences.simulateMissingPermissions,
+                )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(showAppearanceSheet, showPerformanceSheet, showPermissionsSheet, showDeveloperLabSheet) {
+    LaunchedEffect(
+        showAppearanceSheet,
+        showPerformanceSheet,
+        showPermissionsSheet,
+        showDeveloperLabSheet,
+        previewRestrictedGuideTarget,
+    ) {
         onSheetVisibilityChanged(
-            showAppearanceSheet || showPerformanceSheet || showPermissionsSheet || showDeveloperLabSheet,
+            showAppearanceSheet ||
+                showPerformanceSheet ||
+                showPermissionsSheet ||
+                showDeveloperLabSheet ||
+                previewRestrictedGuideTarget != null,
         )
     }
     DisposableEffect(Unit) {
@@ -915,7 +947,10 @@ fun SettingsScreen(
                         },
                         onClick = {
                             soundEngine.playSoftTap()
-                            permissionSnapshot = CadencePermissions.snapshot(context)
+                            permissionSnapshot = CadencePermissions.snapshot(
+                                context = context,
+                                simulateMissing = preferences.simulateMissingPermissions,
+                            )
                             showPermissionsSheet = true
                         },
                     )
@@ -959,7 +994,7 @@ fun SettingsScreen(
                     )
                     SettingsActionRow(
                         title = "Developer Lab",
-                        subtitle = "Auto-updater diagnostics and live simulations",
+                        subtitle = "Quick test triggers, updater checks, and diagnostics",
                         icon = Icons.Rounded.BugReport,
                         iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                         onClick = {
@@ -1003,9 +1038,13 @@ fun SettingsScreen(
     if (showPermissionsSheet) {
         PermissionsHubSheet(
             snapshot = permissionSnapshot,
+            simulateMissingPermissions = preferences.simulateMissingPermissions,
             soundEngine = soundEngine,
             onRefreshSnapshot = {
-                permissionSnapshot = CadencePermissions.snapshot(context)
+                permissionSnapshot = CadencePermissions.snapshot(
+                    context = context,
+                    simulateMissing = preferences.simulateMissingPermissions,
+                )
             },
             onDismiss = { showPermissionsSheet = false },
         )
@@ -1018,18 +1057,23 @@ fun SettingsScreen(
             autoUpdateNotificationsEnabled = preferences.autoUpdateNotificationsEnabled,
             skippedVersion = preferences.skippedVersion,
             lastNotifiedVersion = preferences.lastNotifiedVersion,
-            onCheckRealGitHubNow = {
-                showDeveloperLabSheet = false
-                onCheckUpdatesNow()
-            },
-            onSimulateUpdateSheet = {
-                showDeveloperLabSheet = false
-                onSimulateUpdateSheet()
-            },
-            onTriggerUpdateNotification = {
-                onTriggerUpdateNotification()
-            },
+            frozenQueueCount = frozenEntries.size,
+            simulateMissingPermissions = preferences.simulateMissingPermissions,
+            actions = developerLabActions.copy(
+                onPreviewRestrictedSettingsGuide = {
+                    showDeveloperLabSheet = false
+                    previewRestrictedGuideTarget = RestrictedPermissionTarget.OVERLAY
+                },
+            ),
             onDismiss = { showDeveloperLabSheet = false },
+        )
+    }
+
+    previewRestrictedGuideTarget?.let { target ->
+        RestrictedSettingsGuideSheet(
+            target = target,
+            soundEngine = soundEngine,
+            onDismiss = { previewRestrictedGuideTarget = null },
         )
     }
 }
@@ -1038,6 +1082,7 @@ fun SettingsScreen(
 @Composable
 private fun PermissionsHubSheet(
     snapshot: CadencePermissionSnapshot,
+    simulateMissingPermissions: Boolean,
     soundEngine: CadenceSoundEngine,
     onRefreshSnapshot: () -> Unit,
     onDismiss: () -> Unit,
@@ -1051,13 +1096,16 @@ private fun PermissionsHubSheet(
     var pendingRestrictedTarget by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
     var returnedRestrictedStillDenied by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, simulateMissingPermissions) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshSnapshot()
                 val attempted = pendingRestrictedTarget
                 if (attempted != null) {
-                    val fresh = CadencePermissions.snapshot(context)
+                    val fresh = CadencePermissions.snapshot(
+                        context = context,
+                        simulateMissing = simulateMissingPermissions,
+                    )
                     val granted = when (attempted) {
                         RestrictedPermissionTarget.OVERLAY -> fresh.overlayGranted
                         RestrictedPermissionTarget.USAGE_ACCESS -> fresh.usageAccessGranted
