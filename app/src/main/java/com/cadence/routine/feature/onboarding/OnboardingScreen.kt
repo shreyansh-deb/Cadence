@@ -96,15 +96,18 @@ import com.cadence.routine.core.designsystem.FourLeafCloverShape
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceFontFamily
 import com.cadence.routine.core.designsystem.LocalCadenceFontScale
+import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
+import com.cadence.routine.core.designsystem.components.CadenceGlassSurface
+import com.cadence.routine.core.designsystem.components.LiquidBackdropHost
 import com.cadence.routine.core.designsystem.components.ScallopedHaloBadge
 import com.cadence.routine.core.designsystem.components.SurfaceBentoCard
 import com.cadence.routine.core.designsystem.components.TonalBentoCard
 import com.cadence.routine.core.designsystem.components.WavyProgressIndicator
-import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.tactilePressScale
+import com.cadence.routine.core.designsystem.glass.rememberLiquidBackdropState
 import com.cadence.routine.core.haptics.HapticsEngine
 import com.cadence.routine.core.permissions.CadencePermissions
 import com.cadence.routine.core.permissions.PermissionsHubRows
@@ -113,10 +116,10 @@ import com.cadence.routine.core.permissions.RestrictedSettingsGuideSheet
 import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.StrictnessTier
+import com.cadence.routine.data.preferences.GlassStyle
 import com.cadence.routine.data.preferences.ThemeMode
 import com.cadence.routine.data.preferences.UserPreferences
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -188,43 +191,51 @@ fun OnboardingScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            HorizontalPager(
-                state = pagerState,
+            val liquidBackdropState = rememberLiquidBackdropState()
+            LiquidBackdropHost(
+                key = "onboarding",
+                hazeState = hazeState,
+                liquidBackdropState = liquidBackdropState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = hazeState, key = "onboarding"),
-            ) { page ->
-                when (page) {
-                    0 -> WelcomeThemePage(
-                        activeTheme = preferences.themeMode,
-                        onSelectTheme = { mode ->
-                            soundEngine.playSoftTap()
-                            onSelectTheme(mode)
-                        },
-                    )
+                    .background(colors.canvas),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (page) {
+                        0 -> WelcomeThemePage(
+                            activeTheme = preferences.themeMode,
+                            onSelectTheme = { mode ->
+                                soundEngine.playSoftTap()
+                                onSelectTheme(mode)
+                            },
+                        )
 
-                    1 -> FrequencyModesPage()
+                        1 -> FrequencyModesPage()
 
-                    2 -> StrictnessDemoPage(
-                        soundEngine = soundEngine,
-                        hapticsEngine = hapticsEngine,
-                    )
+                        2 -> StrictnessDemoPage(
+                            soundEngine = soundEngine,
+                            hapticsEngine = hapticsEngine,
+                        )
 
-                    3 -> HydrationSetupPage(
-                        state = hydrationState,
-                        soundEngine = soundEngine,
-                        onStartMinutesChanged = viewModel::setStartTimeMinutes,
-                        onEndMinutesChanged = viewModel::setEndTimeMinutes,
-                        onGlassSizeChanged = viewModel::setGlassSizeMl,
-                        onStepGlasses = viewModel::stepTargetGlasses,
-                        onIntervalChanged = viewModel::setIntervalMinutes,
-                        onStrictnessChanged = viewModel::setStrictness,
-                    )
+                        3 -> HydrationSetupPage(
+                            state = hydrationState,
+                            soundEngine = soundEngine,
+                            onStartMinutesChanged = viewModel::setStartTimeMinutes,
+                            onEndMinutesChanged = viewModel::setEndTimeMinutes,
+                            onGlassSizeChanged = viewModel::setGlassSizeMl,
+                            onStepGlasses = viewModel::stepTargetGlasses,
+                            onIntervalChanged = viewModel::setIntervalMinutes,
+                            onStrictnessChanged = viewModel::setStrictness,
+                        )
 
-                    4 -> PermissionsHubPage(
-                        soundEngine = soundEngine,
-                        onOpenRestrictedGuide = { target -> restrictedGuideTarget = target },
-                    )
+                        4 -> PermissionsHubPage(
+                            soundEngine = soundEngine,
+                            onOpenRestrictedGuide = { target -> restrictedGuideTarget = target },
+                        )
+                    }
                 }
             }
 
@@ -238,14 +249,13 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .shadow(elevation = 6.dp, shape = CircleShape, clip = false)
-                        .cadenceGlassSurface(
-                            shape = CircleShape,
-                            solidColor = colors.card,
-                            hazeState = hazeState,
-                        ),
+                CadenceGlassSurface(
+                    shape = CircleShape,
+                    solidColor = colors.card,
+                    liquidBlurRadius = 7.dp,
+                    hazeState = hazeState,
+                    backdropState = liquidBackdropState,
+                    modifier = Modifier.shadow(elevation = 6.dp, shape = CircleShape, clip = false),
                 ) {
                     Text(
                         text = "${pagerState.currentPage + 1} / $totalPages",
@@ -255,20 +265,24 @@ fun OnboardingScreen(
                             fontScale = fontScale,
                             weight = FontWeight.SemiBold,
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (LocalCadenceGlassStyle.current == GlassStyle.LIQUID_GLASS) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
 
-                Box(
+                CadenceGlassSurface(
+                    shape = CircleShape,
+                    solidColor = colors.card,
+                    liquidBlurRadius = 7.dp,
+                    hazeState = hazeState,
+                    backdropState = liquidBackdropState,
                     modifier = Modifier
                         .tactilePressScale(interactionSource = skipInteraction)
                         .shadow(elevation = 6.dp, shape = CircleShape, clip = false)
-                        .cadenceGlassSurface(
-                            shape = CircleShape,
-                            solidColor = colors.card,
-                            hazeState = hazeState,
-                        )
                         .clickable(
                             interactionSource = skipInteraction,
                             indication = null,

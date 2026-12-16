@@ -12,9 +12,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -28,19 +31,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
+import com.cadence.routine.core.designsystem.glass.LiquidBackdropState
+import com.cadence.routine.core.designsystem.glass.LiquidGlassBackdropLayer
+import com.cadence.routine.core.designsystem.glass.LocalLiquidBackdropState
+import com.cadence.routine.core.designsystem.glass.isLiquidGlassShaderActive
+import com.cadence.routine.core.designsystem.glass.liquidGlassBackdropSource
 import com.cadence.routine.data.preferences.GlassStyle
 import com.cadence.routine.data.preferences.PerformanceMode
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 val LocalCadenceHazeState = staticCompositionLocalOf<HazeState?> { null }
 
@@ -50,46 +59,139 @@ private val GlassTintMorphSpec = tween<Color>(
 )
 
 /**
- * Applies SOLID tonal fill or live in-window FROSTED / TRANSPARENT Haze backdrop blur:
- * - FROSTED: 22.dp blur + 0.78f surface alpha + 1.dp specular rim (18% top -> 4% bottom)
- * - TRANSPARENT: 14.dp blur + 0.52f surface alpha + 1.dp specular rim (24% top -> 6% bottom)
- * Bypassed automatically in LITE performance mode or API < 31 with clean translucent fallback.
+ * Combined backdrop source attached strictly to scrollable LazyColumn/HorizontalPager content
+ * so floating controls (dock, FAB, snackbar, top utility pills) stay outside the capture tree.
  */
-fun Modifier.cadenceGlassSurface(
+fun Modifier.cadenceBackdropSource(
+    key: String,
+    hazeState: HazeState? = null,
+    liquidBackdropState: LiquidBackdropState? = null,
+): Modifier = composed {
+    val resolvedHaze = hazeState ?: LocalCadenceHazeState.current
+    val resolvedLiquid = liquidBackdropState ?: LocalLiquidBackdropState.current
+    val glassStyle = LocalCadenceGlassStyle.current
+    val motion = LocalCadenceMotion.current
+    val needsHazeSource = glassStyle == GlassStyle.CLEAR ||
+        (glassStyle == GlassStyle.LIQUID_GLASS && !isLiquidGlassShaderActive(motion.performanceMode))
+
+    val withHaze = if (resolvedHaze != null && needsHazeSource) {
+        this.hazeSource(state = resolvedHaze, key = key)
+    } else {
+        this
+    }
+    withHaze.liquidGlassBackdropSource(state = resolvedLiquid)
+}
+
+/**
+ * Full-bleed root backdrop recorder enclosing scrolling content cleanly BEFORE any
+ * `statusBarsPadding()` or `navigationBarsPadding()` so recorded backdrop bounds match
+ * exact window coordinates with zero status-bar vertical shift.
+ */
+@Composable
+fun LiquidBackdropHost(
+    key: String,
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = LocalCadenceHazeState.current,
+    liquidBackdropState: LiquidBackdropState? = LocalLiquidBackdropState.current,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .cadenceBackdropSource(
+                key = key,
+                hazeState = hazeState,
+                liquidBackdropState = liquidBackdropState,
+            ),
+        content = content,
+    )
+}
+
+/**
+ * Unified floating container rendering:
+ * - [GlassStyle.SOLID]: 100% opaque tonal surfaces matching the active theme.
+ * - [GlassStyle.CLEAR]: Crisp clear Haze backdrop blur (13.dp) + theme-reactive translucent tint
+ *   + 1.dp vertical specular border (Light/Dark aware).
+ * - [GlassStyle.LIQUID_GLASS]: 2-stage GPU blur + non-inverting AGSL refraction + vibrancy
+ *   on API 33+, with low-blur clear fallback on API < 33 / LITE mode.
+ */
+@Composable
+fun CadenceGlassSurface(
     shape: Shape,
     solidColor: Color,
-    hazeState: HazeState? = null,
-    glassStyle: GlassStyle? = null,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp? = null,
+    liquidBlurRadius: Dp = 8.dp,
+    refractionBoost: Float = 0f,
+    hazeState: HazeState? = LocalCadenceHazeState.current,
+    backdropState: LiquidBackdropState? = LocalLiquidBackdropState.current,
+    glassStyle: GlassStyle = LocalCadenceGlassStyle.current,
     tintOverride: Color? = null,
-): Modifier = composed {
-    val colors = LocalCadenceColors.current
+    liquidTintOverride: Color? = null,
+    contentAlignment: Alignment = Alignment.Center,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val motion = LocalCadenceMotion.current
-    val resolvedStyle = glassStyle ?: LocalCadenceGlassStyle.current
-    val resolvedHaze = hazeState ?: LocalCadenceHazeState.current
+
+    if (glassStyle == GlassStyle.LIQUID_GLASS) {
+        Box(
+            modifier = modifier.clip(shape),
+            contentAlignment = contentAlignment,
+        ) {
+            LiquidGlassBackdropLayer(
+                shape = shape,
+                cornerRadius = cornerRadius,
+                blurRadius = liquidBlurRadius,
+                refractionBoost = refractionBoost,
+                tintOverride = liquidTintOverride,
+                hazeState = hazeState,
+                backdropState = backdropState,
+                modifier = Modifier.matchParentSize(),
+            )
+            content()
+        }
+        return
+    }
+
+    val activeBg = MaterialTheme.colorScheme.background
+    val activeSurface = MaterialTheme.colorScheme.surface
+    val activeOnBg = MaterialTheme.colorScheme.onBackground
+    val isDarkBackdrop = activeBg.luminance() < 0.5f
+
     val liveBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         motion.performanceMode != PerformanceMode.LITE
 
-    val targetTintColor = tintOverride ?: when (resolvedStyle) {
-        GlassStyle.FROSTED -> solidColor.copy(alpha = 0.78f)
-        GlassStyle.TRANSPARENT -> solidColor.copy(alpha = 0.52f)
-        GlassStyle.SOLID -> solidColor
+    val targetClearTint = tintOverride ?: if (isDarkBackdrop) {
+        activeSurface.copy(alpha = 0.44f)
+    } else {
+        Color.White.copy(alpha = 0.48f)
     }
+    val targetClearFallback = tintOverride?.copy(alpha = (tintOverride.alpha + 0.16f).coerceAtMost(0.92f))
+        ?: if (isDarkBackdrop) {
+            activeSurface.copy(alpha = 0.72f)
+        } else {
+            Color.White.copy(alpha = 0.78f)
+        }
 
-    val targetFallbackTint = when (resolvedStyle) {
-        GlassStyle.FROSTED -> (tintOverride ?: solidColor).copy(alpha = 0.90f)
-        GlassStyle.TRANSPARENT -> (tintOverride ?: solidColor).copy(alpha = 0.76f)
-        GlassStyle.SOLID -> solidColor
+    val targetTintColor = when (glassStyle) {
+        GlassStyle.CLEAR -> targetClearTint
+        GlassStyle.SOLID, GlassStyle.LIQUID_GLASS -> solidColor
     }
-
-    val targetRimTop = when (resolvedStyle) {
-        GlassStyle.TRANSPARENT -> Color.White.copy(alpha = 0.24f)
-        GlassStyle.FROSTED -> Color.White.copy(alpha = 0.18f)
-        GlassStyle.SOLID -> Color.Transparent
+    val targetFallbackTint = when (glassStyle) {
+        GlassStyle.CLEAR -> targetClearFallback
+        GlassStyle.SOLID, GlassStyle.LIQUID_GLASS -> solidColor
     }
-    val targetRimBottom = when (resolvedStyle) {
-        GlassStyle.TRANSPARENT -> Color.White.copy(alpha = 0.06f)
-        GlassStyle.FROSTED -> Color.White.copy(alpha = 0.04f)
-        GlassStyle.SOLID -> Color.Transparent
+    val targetRimTop = when (glassStyle) {
+        GlassStyle.CLEAR -> Color.White.copy(alpha = if (isDarkBackdrop) 0.22f else 0.75f)
+        GlassStyle.SOLID, GlassStyle.LIQUID_GLASS -> Color.Transparent
+    }
+    val targetRimBottom = when (glassStyle) {
+        GlassStyle.CLEAR -> if (isDarkBackdrop) {
+            Color.White.copy(alpha = 0.05f)
+        } else {
+            activeOnBg.copy(alpha = 0.10f)
+        }
+        GlassStyle.SOLID, GlassStyle.LIQUID_GLASS -> Color.Transparent
     }
 
     val animTint by if (motion.themeMorphEnabled) {
@@ -113,25 +215,25 @@ fun Modifier.cadenceGlassSurface(
         rememberUpdatedState(targetRimBottom)
     }
 
-    when {
-        resolvedStyle == GlassStyle.SOLID -> {
-            this
+    val glassMod = when {
+        glassStyle == GlassStyle.SOLID -> {
+            modifier
                 .clip(shape)
                 .background(solidColor)
         }
 
-        resolvedHaze != null -> {
+        hazeState != null -> {
             val hazeStyle = HazeStyle(
-                backgroundColor = colors.canvas,
+                backgroundColor = activeBg,
                 tint = HazeTint(animTint),
-                blurRadius = if (resolvedStyle == GlassStyle.TRANSPARENT) 14.dp else 22.dp,
-                noiseFactor = if (resolvedStyle == GlassStyle.TRANSPARENT) 0.02f else 0.05f,
+                blurRadius = 13.dp,
+                noiseFactor = 0.03f,
                 fallbackTint = HazeTint(animFallback),
             )
             val rimBrush = Brush.verticalGradient(listOf(animRimTop, animRimBottom))
-            this
+            modifier
                 .clip(shape)
-                .hazeEffect(state = resolvedHaze, style = hazeStyle) {
+                .hazeEffect(state = hazeState, style = hazeStyle) {
                     blurEnabled = liveBlurSupported
                 }
                 .border(width = 1.dp, brush = rimBrush, shape = shape)
@@ -139,12 +241,18 @@ fun Modifier.cadenceGlassSurface(
 
         else -> {
             val rimBrush = Brush.verticalGradient(listOf(animRimTop, animRimBottom))
-            this
+            modifier
                 .clip(shape)
                 .background(animFallback)
                 .border(width = 1.dp, brush = rimBrush, shape = shape)
         }
     }
+
+    Box(
+        modifier = glassMod,
+        contentAlignment = contentAlignment,
+        content = content,
+    )
 }
 
 /**
@@ -211,7 +319,7 @@ fun ScallopedHaloBadge(
                 .size(badgeSize)
                 .clip(coreShape)
                 .background(badgeColor),
-            contentAlignment = Alignment.Center,
+            contentAlignment = androidx.compose.ui.Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
@@ -223,21 +331,23 @@ fun ScallopedHaloBadge(
     }
 }
 
-/**
- * Shared 120fps LazyColumn item fade & placement spec honoring global animation settings.
- */
+fun LazyItemScope.cadenceItemPlacement(animationsEnabled: Boolean): Modifier {
+    return if (animationsEnabled) {
+        Modifier.animateItem()
+    } else {
+        Modifier
+    }
+}
+
 fun LazyItemScope.cadenceItemPlacement(
     enabled: Boolean,
-    modifier: Modifier = Modifier,
-): Modifier = if (enabled) {
-    modifier.animateItem(
-        fadeInSpec = tween(180),
-        placementSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        fadeOutSpec = tween(140),
+    modifier: Modifier,
+): Modifier {
+    return modifier.then(
+        if (enabled) {
+            Modifier.animateItem()
+        } else {
+            Modifier
+        },
     )
-} else {
-    modifier
 }

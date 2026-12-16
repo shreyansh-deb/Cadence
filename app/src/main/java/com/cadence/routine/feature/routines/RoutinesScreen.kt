@@ -49,13 +49,13 @@ import com.cadence.routine.core.designsystem.LocalCadenceFontScale
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
+import com.cadence.routine.core.designsystem.components.CadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
 import com.cadence.routine.core.designsystem.components.ExpressiveSwitch
-import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
+import com.cadence.routine.core.designsystem.components.LiquidBackdropHost
 import com.cadence.routine.core.designsystem.components.ScallopedHaloBadge
 import com.cadence.routine.core.designsystem.components.SurfaceBentoCard
 import com.cadence.routine.core.designsystem.components.TonalBentoCard
-import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.cadenceItemPlacement
 import com.cadence.routine.core.designsystem.components.habitIconFor
 import com.cadence.routine.core.designsystem.components.tactilePressScale
@@ -63,7 +63,6 @@ import com.cadence.routine.data.local.FrequencyType
 import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.TimeOfDayBucket
-import dev.chrisbanes.haze.hazeSource
 
 @Composable
 fun RoutinesScreen(
@@ -82,33 +81,30 @@ fun RoutinesScreen(
     val fontFamily = LocalCadenceFontFamily.current
     val fontScale = LocalCadenceFontScale.current
     val motion = LocalCadenceMotion.current
-    val hazeState = LocalCadenceHazeState.current
     val activeCount = habits.count { it.isActive }
-    val sourceModifier = if (hazeState != null) {
-        Modifier.hazeSource(state = hazeState, key = "routines")
-    } else {
-        Modifier
-    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(sourceModifier)
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 16.dp,
-                bottom = 128.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        LiquidBackdropHost(
+            key = "routines",
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 16.dp,
+                    bottom = 128.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             item(key = "routines_header", contentType = "header") {
                 Column(
                     modifier = Modifier
@@ -297,18 +293,18 @@ fun RoutinesScreen(
                 }
             }
         }
+        }
 
         if (habits.isNotEmpty()) {
-            Box(
+            CadenceGlassSurface(
+                shape = CircleShape,
+                solidColor = colors.card,
+                liquidBlurRadius = 7.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 20.dp, end = 18.dp)
-                    .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
-                    .cadenceGlassSurface(
-                        shape = CircleShape,
-                        solidColor = colors.card,
-                    ),
+                    .shadow(elevation = 8.dp, shape = CircleShape, clip = false),
             ) {
                 Text(
                     text = "$activeCount/${habits.size} active",

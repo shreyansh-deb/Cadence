@@ -30,6 +30,15 @@
 -keep class com.cadence.routine.MainActivity { *; }
 -keep class com.cadence.routine.CadenceApplication { *; }
 
+# Auto-Updater, WorkManager Worker & FileProvider
+-keep class com.cadence.routine.core.update.** { *; }
+-keep class com.cadence.routine.feature.update.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class androidx.core.content.FileProvider { *; }
+-dontwarn androidx.work.**
+
 # Kotlin Enums & Serialization safety
 -keepclassmembers enum * {
     public static **[] values();

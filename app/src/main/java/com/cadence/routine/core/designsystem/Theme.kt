@@ -109,7 +109,7 @@ val LocalCadenceFontScale = staticCompositionLocalOf { 1.0f }
 
 val LocalCadenceFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.SansSerif }
 
-val LocalCadenceGlassStyle = staticCompositionLocalOf { GlassStyle.FROSTED }
+val LocalCadenceGlassStyle = staticCompositionLocalOf { GlassStyle.CLEAR }
 
 @Composable
 fun CadenceTheme(
@@ -117,7 +117,7 @@ fun CadenceTheme(
     accentPalette: AccentPalette = AccentPalette.ORION,
     useDynamicColor: Boolean = false,
     appFont: AppFont = AppFont.PLUS_JAKARTA,
-    glassStyle: GlassStyle = GlassStyle.FROSTED,
+    glassStyle: GlassStyle = GlassStyle.CLEAR,
     fontScale: Float = 1.0f,
     performanceMode: PerformanceMode = PerformanceMode.AUTO,
     disableAnimations: Boolean = false,

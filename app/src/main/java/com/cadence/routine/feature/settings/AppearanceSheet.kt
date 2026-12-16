@@ -360,8 +360,8 @@ fun AppearanceSheet(
                             Text(
                                 text = when (preferences.glassStyle) {
                                     GlassStyle.SOLID -> "Crisp opaque cards and floating navigation pills"
-                                    GlassStyle.FROSTED -> "Real-time backdrop blur with soft specular rim highlight"
-                                    GlassStyle.TRANSPARENT -> "Light clear liquid glass letting scrolled color bleed through"
+                                    GlassStyle.CLEAR -> "Lightly blurred clear glass with crisp specular rim"
+                                    GlassStyle.LIQUID_GLASS -> "Curved optical lensing, vibrant sheen, and refracted glass edges"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -413,9 +413,10 @@ fun AppearanceSheet(
                                     ) {
                                         Text(
                                             text = option.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = fg,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }

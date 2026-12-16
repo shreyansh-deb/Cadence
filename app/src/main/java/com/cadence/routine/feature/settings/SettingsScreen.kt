@@ -37,10 +37,13 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +79,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cadence.routine.BuildConfig
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.FourLeafCloverShape
 import com.cadence.routine.core.designsystem.LocalCadenceColors
@@ -88,7 +92,7 @@ import com.cadence.routine.core.designsystem.accentSpecFor
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
 import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
 import com.cadence.routine.core.designsystem.components.ExpressiveSwitch
-import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
+import com.cadence.routine.core.designsystem.components.LiquidBackdropHost
 import com.cadence.routine.core.designsystem.components.SurfaceBentoCard
 import com.cadence.routine.core.designsystem.components.TonalBentoCard
 import com.cadence.routine.core.designsystem.components.tactilePressScale
@@ -99,6 +103,8 @@ import com.cadence.routine.core.permissions.PermissionsHubRows
 import com.cadence.routine.core.permissions.RestrictedPermissionTarget
 import com.cadence.routine.core.permissions.RestrictedSettingsGuideSheet
 import com.cadence.routine.core.rewards.RewardsSummary
+import com.cadence.routine.core.update.GitHubReleaseInfo
+import com.cadence.routine.core.update.UpdateUiState
 import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.preferences.AccentPalette
 import com.cadence.routine.data.preferences.AppFont
@@ -108,7 +114,9 @@ import com.cadence.routine.data.preferences.PerformanceMode
 import com.cadence.routine.data.preferences.SoundProfile
 import com.cadence.routine.data.preferences.ThemeMode
 import com.cadence.routine.data.preferences.UserPreferences
-import dev.chrisbanes.haze.hazeSource
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -117,6 +125,9 @@ fun SettingsScreen(
     soundEngine: CadenceSoundEngine,
     hapticsEngine: HapticsEngine,
     rewardsSummary: RewardsSummary = RewardsSummary(),
+    updateUiState: UpdateUiState = UpdateUiState.Idle,
+    pendingUpdateRelease: GitHubReleaseInfo? = null,
+    canInstallPackages: Boolean = true,
     onOpenRewards: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     onSheetVisibilityChanged: (Boolean) -> Unit = {},
@@ -136,6 +147,11 @@ fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onSelectPerformanceMode: (PerformanceMode) -> Unit,
     onToggleDisableAnimations: (Boolean) -> Unit,
+    onToggleAutoUpdateNotifications: (Boolean) -> Unit = {},
+    onCheckUpdatesNow: () -> Unit = {},
+    onOpenUpdateSheet: () -> Unit = {},
+    onSimulateUpdateSheet: () -> Unit = {},
+    onTriggerUpdateNotification: () -> Unit = {},
     onReplayTutorial: () -> Unit,
     onResetPreferences: () -> Unit,
     onShowSnackbar: (CadenceSnackbarData) -> Unit,
@@ -145,12 +161,12 @@ fun SettingsScreen(
     val fontFamily = LocalCadenceFontFamily.current
     val fontScale = LocalCadenceFontScale.current
     val motion = LocalCadenceMotion.current
-    val hazeState = LocalCadenceHazeState.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showAppearanceSheet by remember { mutableStateOf(false) }
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
+    var showDeveloperLabSheet by remember { mutableStateOf(false) }
     var permissionSnapshot by remember { mutableStateOf(CadencePermissions.snapshot(context)) }
     var lastVolumeNotch by remember { mutableIntStateOf(-1) }
 
@@ -164,8 +180,10 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(showAppearanceSheet, showPerformanceSheet, showPermissionsSheet) {
-        onSheetVisibilityChanged(showAppearanceSheet || showPerformanceSheet || showPermissionsSheet)
+    LaunchedEffect(showAppearanceSheet, showPerformanceSheet, showPermissionsSheet, showDeveloperLabSheet) {
+        onSheetVisibilityChanged(
+            showAppearanceSheet || showPerformanceSheet || showPermissionsSheet || showDeveloperLabSheet,
+        )
     }
     DisposableEffect(Unit) {
         onDispose { onSheetVisibilityChanged(false) }
@@ -177,27 +195,26 @@ fun SettingsScreen(
         accentSpec.secondary,
         colors.lime,
     )
-    val sourceModifier = if (hazeState != null) {
-        Modifier.hazeSource(state = hazeState, key = "settings")
-    } else {
-        Modifier
-    }
 
-    LazyColumn(
-        state = listState,
+    LiquidBackdropHost(
+        key = "settings",
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas)
-            .then(sourceModifier)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 16.dp,
-            bottom = 128.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+            .background(colors.canvas),
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 16.dp,
+                bottom = 128.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
         item(key = "settings_header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -273,7 +290,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.BlurOn,
                         active = preferences.glassStyle != GlassStyle.SOLID,
                         onClick = {
-                            val nextWillEnableGlass = preferences.glassStyle != GlassStyle.TRANSPARENT
+                            val nextWillEnableGlass = preferences.glassStyle != GlassStyle.LIQUID_GLASS
                             soundEngine.playToggle(nextWillEnableGlass)
                             onCycleGlassStyle()
                         },
@@ -668,6 +685,218 @@ fun SettingsScreen(
             }
         }
 
+        // Updates Card
+        item(key = "updates_card", contentType = "updates_card") {
+            val checkInteraction = remember { MutableInteractionSource() }
+            val readyRelease = pendingUpdateRelease ?: when (updateUiState) {
+                is UpdateUiState.Available -> updateUiState.release
+                is UpdateUiState.Downloading -> updateUiState.release
+                is UpdateUiState.PermissionRequired -> updateUiState.release
+                is UpdateUiState.ReadyToInstall -> updateUiState.release
+                else -> null
+            }
+            val isChecking = updateUiState is UpdateUiState.Checking
+            val statusBadgeText = when {
+                isChecking -> "Checking"
+                readyRelease != null -> "v${readyRelease.normalizedVersion} Ready"
+                updateUiState is UpdateUiState.UpToDate -> "Up to date"
+                else -> null
+            }
+            val lastCheckedLabel = remember(preferences.lastUpdateCheckEpochMs) {
+                if (preferences.lastUpdateCheckEpochMs <= 0L) {
+                    "Not checked yet"
+                } else {
+                    val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH)
+                    "Checked ${fmt.format(Date(preferences.lastUpdateCheckEpochMs))}"
+                }
+            }
+
+            SurfaceBentoCard(
+                containerColor = colors.card,
+                cornerRadius = 26.dp,
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                enabled = readyRelease != null,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                soundEngine.playSoftTap()
+                                onOpenUpdateSheet()
+                            }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.nestedPill),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Updates",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (statusBadgeText != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (readyRelease != null) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            colors.nestedPill
+                                        },
+                                    ) {
+                                        Text(
+                                            text = statusBadgeText,
+                                            style = cadenceTabularMetricStyle(
+                                                fontFamily = fontFamily,
+                                                sizeSp = 11f,
+                                                fontScale = fontScale,
+                                                weight = FontWeight.SemiBold,
+                                            ),
+                                            color = if (readyRelease != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else if (colors.isDark && updateUiState is UpdateUiState.UpToDate) {
+                                                colors.lime
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}  •  $lastCheckedLabel",
+                                style = cadenceTabularMetricStyle(
+                                    fontFamily = fontFamily,
+                                    sizeSp = 12f,
+                                    fontScale = fontScale,
+                                    weight = FontWeight.Normal,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .tactilePressScale(interactionSource = checkInteraction, enabled = !isChecking)
+                                .clip(CircleShape)
+                                .background(
+                                    if (readyRelease != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        colors.nestedPill
+                                    },
+                                )
+                                .clickable(
+                                    interactionSource = checkInteraction,
+                                    indication = null,
+                                    enabled = !isChecking,
+                                ) {
+                                    soundEngine.playSoftTap()
+                                    if (readyRelease != null) {
+                                        onOpenUpdateSheet()
+                                    } else {
+                                        onCheckUpdatesNow()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when {
+                                    isChecking -> "..."
+                                    readyRelease != null -> "Update"
+                                    else -> "Check Now"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (readyRelease != null) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        color = colors.nestedPill,
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.nestedPill),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Update Notifications",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Notify quietly when a new release arrives",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        ExpressiveSwitch(
+                            checked = preferences.autoUpdateNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                soundEngine.playToggle(enabled)
+                                onToggleAutoUpdateNotifications(enabled)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         // Clean Grouped General Card with Subtle Replay Tutorial Row
         item(key = "general_group", contentType = "general_group") {
             SurfaceBentoCard(
@@ -724,9 +953,24 @@ fun SettingsScreen(
                             )
                         },
                     )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        color = colors.nestedPill,
+                    )
+                    SettingsActionRow(
+                        title = "Developer Lab",
+                        subtitle = "Auto-updater diagnostics and live simulations",
+                        icon = Icons.Rounded.BugReport,
+                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            showDeveloperLabSheet = true
+                        },
+                    )
                 }
             }
         }
+    }
     }
 
     if (showAppearanceSheet) {
@@ -764,6 +1008,28 @@ fun SettingsScreen(
                 permissionSnapshot = CadencePermissions.snapshot(context)
             },
             onDismiss = { showPermissionsSheet = false },
+        )
+    }
+
+    if (showDeveloperLabSheet) {
+        DeveloperLabSheet(
+            soundEngine = soundEngine,
+            canInstallPackages = canInstallPackages,
+            autoUpdateNotificationsEnabled = preferences.autoUpdateNotificationsEnabled,
+            skippedVersion = preferences.skippedVersion,
+            lastNotifiedVersion = preferences.lastNotifiedVersion,
+            onCheckRealGitHubNow = {
+                showDeveloperLabSheet = false
+                onCheckUpdatesNow()
+            },
+            onSimulateUpdateSheet = {
+                showDeveloperLabSheet = false
+                onSimulateUpdateSheet()
+            },
+            onTriggerUpdateNotification = {
+                onTriggerUpdateNotification()
+            },
+            onDismiss = { showDeveloperLabSheet = false },
         )
     }
 }

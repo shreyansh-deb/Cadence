@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -46,8 +47,8 @@ enum class AppFont(val displayName: String, val subtitle: String) {
 
 enum class GlassStyle(val displayName: String) {
     SOLID("Solid"),
-    FROSTED("Frosted"),
-    TRANSPARENT("Transparent"),
+    CLEAR("Clear"),
+    LIQUID_GLASS("Liquid Glass"),
 }
 
 enum class DockStyle(val displayName: String, val description: String) {
@@ -76,7 +77,7 @@ data class UserPreferences(
     val accentPalette: AccentPalette = AccentPalette.ORION,
     val useDynamicColor: Boolean = false,
     val appFont: AppFont = AppFont.PLUS_JAKARTA,
-    val glassStyle: GlassStyle = GlassStyle.FROSTED,
+    val glassStyle: GlassStyle = GlassStyle.CLEAR,
     val dockStyle: DockStyle = DockStyle.PILL,
     val dockScale: Float = 1.0f,
     val fontScale: Float = 1.0f,
@@ -95,6 +96,10 @@ data class UserPreferences(
     val easterEggDailyKeys: Set<String> = emptySet(),
     val snoozedHabitTodayKeys: Set<String> = emptySet(),
     val shieldKeeperEarned: Boolean = false,
+    val autoUpdateNotificationsEnabled: Boolean = true,
+    val lastNotifiedVersion: String = "",
+    val skippedVersion: String = "",
+    val lastUpdateCheckEpochMs: Long = 0L,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -123,6 +128,10 @@ class UserPreferencesRepository(private val context: Context) {
         val EASTER_EGG_DAILY_KEYS = stringSetPreferencesKey("easter_egg_daily_keys")
         val SNOOZED_HABIT_TODAY_KEYS = stringSetPreferencesKey("snoozed_habit_today_keys")
         val SHIELD_KEEPER_EARNED = booleanPreferencesKey("shield_keeper_earned")
+        val AUTO_UPDATE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("auto_update_notifications_enabled")
+        val LAST_NOTIFIED_VERSION = stringPreferencesKey("last_notified_version")
+        val SKIPPED_VERSION = stringPreferencesKey("skipped_version")
+        val LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.cadenceDataStore.data
@@ -167,9 +176,9 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun cycleGlassStyle(): GlassStyle {
-        var nextStyle = GlassStyle.FROSTED
+        var nextStyle = GlassStyle.CLEAR
         context.cadenceDataStore.edit { prefs ->
-            val current = parseEnum(prefs[Keys.GLASS_STYLE], GlassStyle.FROSTED)
+            val current = parseGlassStyle(prefs[Keys.GLASS_STYLE])
             val entries = GlassStyle.entries
             nextStyle = entries[(current.ordinal + 1) % entries.size]
             prefs[Keys.GLASS_STYLE] = nextStyle.name
@@ -276,6 +285,22 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAutoUpdateNotificationsEnabled(enabled: Boolean) {
+        context.cadenceDataStore.edit { it[Keys.AUTO_UPDATE_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setLastNotifiedVersion(version: String) {
+        context.cadenceDataStore.edit { it[Keys.LAST_NOTIFIED_VERSION] = version }
+    }
+
+    suspend fun setSkippedVersion(version: String) {
+        context.cadenceDataStore.edit { it[Keys.SKIPPED_VERSION] = version }
+    }
+
+    suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+        context.cadenceDataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH_MS] = epochMs }
+    }
+
     suspend fun completeOnboarding(showHydrationSpotlight: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = true
@@ -303,7 +328,7 @@ class UserPreferencesRepository(private val context: Context) {
             accentPalette = parseEnum(prefs[Keys.ACCENT_PALETTE], AccentPalette.ORION),
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             appFont = parseEnum(prefs[Keys.APP_FONT], AppFont.PLUS_JAKARTA),
-            glassStyle = parseEnum(prefs[Keys.GLASS_STYLE], GlassStyle.FROSTED),
+            glassStyle = parseGlassStyle(prefs[Keys.GLASS_STYLE]),
             dockStyle = parseEnum(prefs[Keys.DOCK_STYLE], DockStyle.PILL),
             dockScale = (prefs[Keys.DOCK_SCALE] ?: 1.0f).coerceIn(0.85f, 1.15f),
             fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.20f),
@@ -322,11 +347,31 @@ class UserPreferencesRepository(private val context: Context) {
             easterEggDailyKeys = prefs[Keys.EASTER_EGG_DAILY_KEYS].orEmpty(),
             snoozedHabitTodayKeys = prefs[Keys.SNOOZED_HABIT_TODAY_KEYS].orEmpty(),
             shieldKeeperEarned = prefs[Keys.SHIELD_KEEPER_EARNED] ?: false,
+            autoUpdateNotificationsEnabled = prefs[Keys.AUTO_UPDATE_NOTIFICATIONS_ENABLED] ?: true,
+            lastNotifiedVersion = prefs[Keys.LAST_NOTIFIED_VERSION].orEmpty(),
+            skippedVersion = prefs[Keys.SKIPPED_VERSION].orEmpty(),
+            lastUpdateCheckEpochMs = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L,
         )
     }
+
+    private fun parseGlassStyle(raw: String?): GlassStyle = Companion.parseGlassStyle(raw)
 
     private inline fun <reified T : Enum<T>> parseEnum(raw: String?, fallback: T): T {
         if (raw == null) return fallback
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
+    }
+
+    companion object {
+        fun parseGlassStyle(raw: String?): GlassStyle {
+            return when (raw) {
+                "FROSTED" -> GlassStyle.CLEAR
+                "TRANSPARENT" -> GlassStyle.LIQUID_GLASS
+                else -> if (raw == null) {
+                    GlassStyle.CLEAR
+                } else {
+                    runCatching { enumValueOf<GlassStyle>(raw) }.getOrDefault(GlassStyle.CLEAR)
+                }
+            }
+        }
     }
 }

@@ -99,13 +99,13 @@ import com.cadence.routine.core.designsystem.LocalCadenceFontScale
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
+import com.cadence.routine.core.designsystem.components.CadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
-import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
+import com.cadence.routine.core.designsystem.components.LiquidBackdropHost
 import com.cadence.routine.core.designsystem.components.ScallopedHaloBadge
 import com.cadence.routine.core.designsystem.components.SurfaceBentoCard
 import com.cadence.routine.core.designsystem.components.TonalBentoCard
 import com.cadence.routine.core.designsystem.components.WavyProgressIndicator
-import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.cadenceItemPlacement
 import com.cadence.routine.core.designsystem.components.habitIconFor
 import com.cadence.routine.core.designsystem.components.tactilePressScale
@@ -118,7 +118,6 @@ import com.cadence.routine.data.local.HabitIconKey
 import com.cadence.routine.data.local.StrictnessTier
 import com.cadence.routine.data.preferences.ThemeMode
 import com.cadence.routine.data.repository.HabitWithLog
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -152,7 +151,6 @@ fun TodayScreen(
     val fontFamily = LocalCadenceFontFamily.current
     val fontScale = LocalCadenceFontScale.current
     val motion = LocalCadenceMotion.current
-    val hazeState = LocalCadenceHazeState.current
     var showCompletedSection by remember { mutableStateOf(true) }
     val streakPillInteraction = remember { MutableInteractionSource() }
     val themePillInteraction = remember { MutableInteractionSource() }
@@ -174,31 +172,28 @@ fun TodayScreen(
         scheduledHabits.filter { it.isCompleted }
     }
 
-    val sourceModifier = if (hazeState != null) {
-        Modifier.hazeSource(state = hazeState, key = "today")
-    } else {
-        Modifier
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(sourceModifier)
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 16.dp,
-                bottom = 128.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+        LiquidBackdropHost(
+            key = "today",
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 16.dp,
+                    bottom = 128.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
             item(key = "today_header", contentType = "header") {
                 Column(
                     modifier = Modifier
@@ -405,6 +400,7 @@ fun TodayScreen(
                 }
             }
         }
+        }
 
         // Floating glass top-right streak + theme quick switcher pills
         Row(
@@ -415,14 +411,13 @@ fun TodayScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
+            CadenceGlassSurface(
+                shape = CircleShape,
+                solidColor = colors.card,
+                liquidBlurRadius = 7.dp,
                 modifier = Modifier
                     .tactilePressScale(interactionSource = streakPillInteraction)
                     .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
-                    .cadenceGlassSurface(
-                        shape = CircleShape,
-                        solidColor = colors.card,
-                    )
                     .clickable(
                         interactionSource = streakPillInteraction,
                         indication = null,
@@ -459,14 +454,13 @@ fun TodayScreen(
                 }
             }
 
-            Box(
+            CadenceGlassSurface(
+                shape = CircleShape,
+                solidColor = colors.card,
+                liquidBlurRadius = 7.dp,
                 modifier = Modifier
                     .tactilePressScale(interactionSource = themePillInteraction)
                     .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
-                    .cadenceGlassSurface(
-                        shape = CircleShape,
-                        solidColor = colors.card,
-                    )
                     .clickable(
                         interactionSource = themePillInteraction,
                         indication = null,

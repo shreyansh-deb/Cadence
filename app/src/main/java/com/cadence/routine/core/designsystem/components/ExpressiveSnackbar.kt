@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,24 +106,25 @@ fun ExpressiveSnackbar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val glassStyle = LocalCadenceGlassStyle.current
     val snackbarTint = when (glassStyle) {
-        GlassStyle.TRANSPARENT -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = 0.52f)
-        GlassStyle.FROSTED -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = 0.78f)
+        GlassStyle.LIQUID_GLASS -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = if (isDarkBackdrop) 0.34f else 0.72f)
+        GlassStyle.CLEAR -> CadencePaletteTokens.SnackbarIndigo.copy(alpha = if (isDarkBackdrop) 0.68f else 0.76f)
         GlassStyle.SOLID -> CadencePaletteTokens.SnackbarIndigo
     }
     val actionInteraction = remember { MutableInteractionSource() }
     val dismissInteraction = remember { MutableInteractionSource() }
 
-    Box(
+    CadenceGlassSurface(
+        shape = CircleShape,
+        solidColor = CadencePaletteTokens.SnackbarIndigo,
+        tintOverride = snackbarTint,
+        liquidTintOverride = snackbarTint,
+        glassStyle = glassStyle,
         modifier = modifier
             .fillMaxWidth()
-            .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
-            .cadenceGlassSurface(
-                shape = CircleShape,
-                solidColor = CadencePaletteTokens.SnackbarIndigo,
-                tintOverride = snackbarTint,
-            ),
+            .shadow(elevation = 12.dp, shape = CircleShape, clip = false),
     ) {
         Row(
             modifier = Modifier

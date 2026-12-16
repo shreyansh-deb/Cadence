@@ -6,6 +6,9 @@ import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.haptics.HapticsEngine
 import com.cadence.routine.core.shield.InstalledAppsRepository
 import com.cadence.routine.core.shield.ShieldServiceController
+import com.cadence.routine.core.update.AppUpdateManager
+import com.cadence.routine.core.update.GitHubReleaseClient
+import com.cadence.routine.core.update.UpdateCheckWorker
 import com.cadence.routine.data.local.CadenceDatabase
 import com.cadence.routine.data.preferences.UserPreferencesRepository
 import com.cadence.routine.data.repository.CadenceRepository
@@ -48,19 +51,35 @@ class AppContainer(context: Context) {
 
     val soundEngine: CadenceSoundEngine = CadenceSoundEngine(appContext, hapticsEngine)
 
+    val gitHubReleaseClient: GitHubReleaseClient = GitHubReleaseClient()
+
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(
+        context = appContext,
+        prefsRepo = userPreferencesRepository,
+        releaseClient = gitHubReleaseClient,
+        scope = scope,
+    )
+
     init {
+        appUpdateManager.cleanupStaleUpdateFiles()
+
         userPreferencesRepository.userPreferencesFlow
             .distinctUntilChanged { old, new ->
                 old.soundEnabled == new.soundEnabled &&
                     old.soundVolume == new.soundVolume &&
                     old.soundProfile == new.soundProfile &&
-                    old.hapticsEnabled == new.hapticsEnabled
+                    old.hapticsEnabled == new.hapticsEnabled &&
+                    old.autoUpdateNotificationsEnabled == new.autoUpdateNotificationsEnabled
             }
             .onEach { prefs ->
                 soundEngine.soundEnabled = prefs.soundEnabled
                 soundEngine.soundVolume = prefs.soundVolume
                 soundEngine.soundProfile = prefs.soundProfile
                 hapticsEngine.hapticsEnabled = prefs.hapticsEnabled
+                UpdateCheckWorker.scheduleOrCancel(
+                    context = appContext,
+                    enabled = prefs.autoUpdateNotificationsEnabled,
+                )
             }
             .launchIn(scope)
 

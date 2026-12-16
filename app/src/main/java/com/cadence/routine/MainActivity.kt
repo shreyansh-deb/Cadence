@@ -60,11 +60,11 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,17 +75,23 @@ import com.cadence.routine.core.designsystem.CadenceTheme
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
+import com.cadence.routine.core.designsystem.components.CadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
 import com.cadence.routine.core.designsystem.components.CadenceTab
 import com.cadence.routine.core.designsystem.components.ExpressiveSnackbarHost
 import com.cadence.routine.core.designsystem.components.FloatingAdaptiveDock
 import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
-import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.tactilePressScale
+import com.cadence.routine.core.designsystem.glass.LocalLiquidBackdropCaptureEnabled
+import com.cadence.routine.core.designsystem.glass.LocalLiquidBackdropState
+import com.cadence.routine.core.designsystem.glass.rememberLiquidBackdropState
 import com.cadence.routine.core.rewards.EasterEggDetector
 import com.cadence.routine.core.rewards.EasterEggId
 import com.cadence.routine.core.rewards.StreakAndRewardsEngine
 import com.cadence.routine.core.shield.ShieldBlockDecision
+import com.cadence.routine.core.update.GitHubReleaseInfo
+import com.cadence.routine.core.update.UpdateUiState
+import com.cadence.routine.feature.update.UpdateAvailableSheet
 import com.cadence.routine.data.local.FrequencyType
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitIconKey
@@ -116,6 +122,8 @@ class MainActivity : ComponentActivity() {
 
     private var requestedTabFromIntent by mutableStateOf<CadenceTab?>(null)
     private var requestedLinkedHabitId by mutableStateOf<Long?>(null)
+    private var requestedOpenUpdateSheet by mutableStateOf(false)
+    private var requestedSimulatedUpdate by mutableStateOf(false)
     private var intentDispatchNonce by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -162,9 +170,13 @@ class MainActivity : ComponentActivity() {
                         container = container,
                         requestedTabFromIntent = requestedTabFromIntent,
                         requestedLinkedHabitId = requestedLinkedHabitId,
+                        requestedOpenUpdateSheet = requestedOpenUpdateSheet,
+                        requestedSimulatedUpdate = requestedSimulatedUpdate,
                         intentDispatchNonce = intentDispatchNonce,
                         onClearIntentRoute = {
                             requestedTabFromIntent = null
+                            requestedOpenUpdateSheet = false
+                            requestedSimulatedUpdate = false
                         },
                     )
                 }
@@ -188,9 +200,13 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         val habitId = intent?.getLongExtra(EXTRA_LINKED_HABIT_ID, -1L)?.takeIf { it > 0L }
-        if (parsedTab != null || habitId != null) {
+        val openUpdate = intent?.getBooleanExtra(EXTRA_OPEN_UPDATE_SHEET, false) == true
+        val simulatedUpdate = intent?.getBooleanExtra(EXTRA_UPDATE_SIMULATED, false) == true
+        if (parsedTab != null || habitId != null || openUpdate) {
             requestedTabFromIntent = parsedTab ?: CadenceTab.TODAY
             requestedLinkedHabitId = habitId
+            requestedOpenUpdateSheet = openUpdate
+            requestedSimulatedUpdate = simulatedUpdate
             intentDispatchNonce++
         }
     }
@@ -198,6 +214,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
         const val EXTRA_LINKED_HABIT_ID = "extra_linked_habit_id"
+        const val EXTRA_OPEN_UPDATE_SHEET = "extra_open_update_sheet"
+        const val EXTRA_UPDATE_SIMULATED = "extra_update_simulated"
     }
 }
 
@@ -237,6 +255,8 @@ private fun CadenceRootApp(
     container: AppContainer,
     requestedTabFromIntent: CadenceTab? = null,
     requestedLinkedHabitId: Long? = null,
+    requestedOpenUpdateSheet: Boolean = false,
+    requestedSimulatedUpdate: Boolean = false,
     intentDispatchNonce: Int = 0,
     onClearIntentRoute: () -> Unit = {},
 ) {
@@ -252,6 +272,7 @@ private fun CadenceRootApp(
     val shieldController = container.shieldServiceController
     val soundEngine = container.soundEngine
     val hapticsEngine = container.hapticsEngine
+    val updateManager = container.appUpdateManager
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var currentDate by remember { mutableStateOf(LocalDate.now()) }
@@ -269,6 +290,7 @@ private fun CadenceRootApp(
                     }
                 }
                 scope.launch { shieldController.reconcile() }
+                updateManager.recheckInstallPermissionAndAutoLaunch()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -339,6 +361,12 @@ private fun CadenceRootApp(
     var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
     var isChildSheetOpen by remember { mutableStateOf(false) }
     var showRewardsSheet by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
+    var activeUpdateRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var awaitingManualUpdateFeedback by remember { mutableStateOf(false) }
+
+    val updateUiState by updateManager.uiState.collectAsStateWithLifecycle()
+    val pendingUpdateRelease by updateManager.pendingUpdateRelease.collectAsStateWithLifecycle()
 
     suspend fun evaluateRewardsAfterCompletion(
         habit: HabitEntity,
@@ -409,8 +437,14 @@ private fun CadenceRootApp(
     }
 
     LaunchedEffect(intentDispatchNonce) {
-        val targetTab = requestedTabFromIntent ?: return@LaunchedEffect
-        selectedTab = targetTab
+        val targetTab = requestedTabFromIntent
+        val openUpdate = requestedOpenUpdateSheet
+        val simulated = requestedSimulatedUpdate
+        if (targetTab == null && !openUpdate) return@LaunchedEffect
+
+        if (targetTab != null) {
+            selectedTab = targetTab
+        }
         highlightedHabitId = requestedLinkedHabitId
         val linkedId = requestedLinkedHabitId
         if (linkedId != null && linkedId > 0L) {
@@ -422,14 +456,28 @@ private fun CadenceRootApp(
                 )
             }
         }
-        onClearIntentRoute()
-    }
-
-    LaunchedEffect(highlightedHabitId) {
-        if (highlightedHabitId != null) {
-            delay(6_000L)
-            highlightedHabitId = null
+        if (openUpdate) {
+            if (simulated) {
+                activeUpdateRelease = updateManager.openSimulatedUpdateSheet()
+                showUpdateSheet = true
+            } else {
+                val existing = pendingUpdateRelease ?: when (val s = updateUiState) {
+                    is UpdateUiState.Available -> s.release
+                    is UpdateUiState.Downloading -> s.release
+                    is UpdateUiState.PermissionRequired -> s.release
+                    is UpdateUiState.ReadyToInstall -> s.release
+                    else -> null
+                }
+                if (existing != null) {
+                    activeUpdateRelease = existing
+                    showUpdateSheet = true
+                } else {
+                    awaitingManualUpdateFeedback = true
+                    updateManager.checkForUpdates(force = true)
+                }
+            }
         }
+        onClearIntentRoute()
     }
 
     LaunchedEffect(preferences.onboardingCompleted) {
@@ -437,10 +485,65 @@ private fun CadenceRootApp(
             isChildSheetOpen = false
             showHabitSheet = false
             showRewardsSheet = false
+            showUpdateSheet = false
+        } else {
+            updateManager.checkForUpdates(force = false, silentLaunchCheck = true) { available ->
+                activeUpdateRelease = available
+            }
         }
     }
 
-    val isAnySheetOpen = showHabitSheet || isChildSheetOpen || showRewardsSheet
+    LaunchedEffect(updateUiState) {
+        when (val state = updateUiState) {
+            is UpdateUiState.Available -> {
+                activeUpdateRelease = state.release
+                if (awaitingManualUpdateFeedback) {
+                    awaitingManualUpdateFeedback = false
+                    showUpdateSheet = true
+                }
+            }
+
+            is UpdateUiState.PermissionRequired -> {
+                activeUpdateRelease = state.release
+                if (awaitingManualUpdateFeedback) {
+                    awaitingManualUpdateFeedback = false
+                    showUpdateSheet = true
+                }
+            }
+
+            is UpdateUiState.ReadyToInstall -> {
+                activeUpdateRelease = state.release
+                if (awaitingManualUpdateFeedback) {
+                    awaitingManualUpdateFeedback = false
+                    showUpdateSheet = true
+                }
+            }
+
+            is UpdateUiState.UpToDate -> {
+                if (awaitingManualUpdateFeedback) {
+                    awaitingManualUpdateFeedback = false
+                    snackbarData = CadenceSnackbarData(
+                        message = "Cadence v${BuildConfig.VERSION_NAME} is up to date",
+                        icon = Icons.Rounded.Check,
+                    )
+                }
+            }
+
+            is UpdateUiState.Error -> {
+                if (awaitingManualUpdateFeedback && !showUpdateSheet) {
+                    awaitingManualUpdateFeedback = false
+                    snackbarData = CadenceSnackbarData(
+                        message = state.message,
+                        icon = Icons.Rounded.NotificationsActive,
+                    )
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
+    val isAnySheetOpen = showHabitSheet || isChildSheetOpen || showRewardsSheet || showUpdateSheet
     val backgroundBlurRadius by animateDpAsState(
         targetValue = if (
             isAnySheetOpen &&
@@ -522,7 +625,11 @@ private fun CadenceRootApp(
                 )
             } else {
                 val hazeState = remember { HazeState() }
-                CompositionLocalProvider(LocalCadenceHazeState provides hazeState) {
+                val liquidBackdropState = rememberLiquidBackdropState()
+                CompositionLocalProvider(
+                    LocalCadenceHazeState provides hazeState,
+                    LocalLiquidBackdropState provides liquidBackdropState,
+                ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         AnimatedContent(
                             targetState = selectedTab,
@@ -548,6 +655,9 @@ private fun CadenceRootApp(
                             },
                             label = "tab_shared_axis",
                         ) { tab ->
+                            CompositionLocalProvider(
+                                LocalLiquidBackdropCaptureEnabled provides (tab == selectedTab),
+                            ) {
                             when (tab) {
                                 CadenceTab.TODAY -> TodayScreen(
                                     themeMode = preferences.themeMode,
@@ -898,6 +1008,9 @@ private fun CadenceRootApp(
                                     soundEngine = soundEngine,
                                     hapticsEngine = hapticsEngine,
                                     rewardsSummary = rewardsSummary,
+                                    updateUiState = updateUiState,
+                                    pendingUpdateRelease = pendingUpdateRelease,
+                                    canInstallPackages = updateManager.canRequestPackageInstalls(),
                                     onOpenRewards = { showRewardsSheet = true },
                                     listState = settingsListState,
                                     onSheetVisibilityChanged = { isChildSheetOpen = it },
@@ -950,6 +1063,41 @@ private fun CadenceRootApp(
                                     onToggleDisableAnimations = { disabled ->
                                         scope.launch { prefsRepo.setDisableAnimations(disabled) }
                                     },
+                                    onToggleAutoUpdateNotifications = { enabled ->
+                                        scope.launch { prefsRepo.setAutoUpdateNotificationsEnabled(enabled) }
+                                    },
+                                    onCheckUpdatesNow = {
+                                        awaitingManualUpdateFeedback = true
+                                        updateManager.checkForUpdates(force = true)
+                                    },
+                                    onOpenUpdateSheet = {
+                                        val release = pendingUpdateRelease ?: when (val s = updateUiState) {
+                                            is UpdateUiState.Available -> s.release
+                                            is UpdateUiState.Downloading -> s.release
+                                            is UpdateUiState.PermissionRequired -> s.release
+                                            is UpdateUiState.ReadyToInstall -> s.release
+                                            else -> null
+                                        }
+                                        if (release != null) {
+                                            activeUpdateRelease = release
+                                            showUpdateSheet = true
+                                        }
+                                    },
+                                    onSimulateUpdateSheet = {
+                                        activeUpdateRelease = updateManager.openSimulatedUpdateSheet()
+                                        showUpdateSheet = true
+                                    },
+                                    onTriggerUpdateNotification = {
+                                        val posted = updateManager.triggerTestUpdateNotification()
+                                        snackbarData = CadenceSnackbarData(
+                                            message = if (posted) {
+                                                "Update notification posted — tap it to open the update sheet"
+                                            } else {
+                                                "Allow Notifications to test update alerts"
+                                            },
+                                            icon = Icons.Rounded.NotificationsActive,
+                                        )
+                                    },
                                     onReplayTutorial = {
                                         snackbarData = null
                                         scope.launch { prefsRepo.setOnboardingCompleted(false) }
@@ -960,34 +1108,37 @@ private fun CadenceRootApp(
                                     onShowSnackbar = { snackbar -> snackbarData = snackbar },
                                 )
                             }
+                            }
                         }
 
-                        // Detached frosted/transparent glass + Action Button on Today & Routines
+                        // Detached glass + Action Button on Today & Routines
                         if (selectedTab == CadenceTab.TODAY || selectedTab == CadenceTab.ROUTINES) {
                             val glassStyle = LocalCadenceGlassStyle.current
+                            val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.5f
                             val fabInteraction = remember { MutableInteractionSource() }
                             val fabLiftState = animateDpAsState(
                                 targetValue = if (snackbarData != null) 72.dp else 0.dp,
                                 animationSpec = motion.snappyDockSpring(),
                                 label = "fab_snackbar_dodge",
                             )
-                            val fabBaseColor = if (colors.isDark) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                Color(0xFF4347C7)
-                            }
+                            val fabBaseColor = MaterialTheme.colorScheme.primary
                             val fabTint = when (glassStyle) {
                                 GlassStyle.SOLID -> fabBaseColor
-                                GlassStyle.FROSTED -> fabBaseColor.copy(alpha = 0.78f)
-                                GlassStyle.TRANSPARENT -> fabBaseColor.copy(alpha = 0.52f)
+                                GlassStyle.CLEAR -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.58f else 0.78f)
+                                GlassStyle.LIQUID_GLASS -> fabBaseColor.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
                             }
-                            val fabContentTint = when {
-                                glassStyle == GlassStyle.TRANSPARENT -> MaterialTheme.colorScheme.onSurface
-                                colors.isDark -> MaterialTheme.colorScheme.onPrimary
-                                else -> Color.White
+                            val fabContentTint = if (glassStyle == GlassStyle.LIQUID_GLASS) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
                             }
 
-                            Box(
+                            CadenceGlassSurface(
+                                shape = CircleShape,
+                                solidColor = fabBaseColor,
+                                liquidBlurRadius = 7.dp,
+                                tintOverride = fabTint,
+                                liquidTintOverride = fabTint,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .navigationBarsPadding()
@@ -998,11 +1149,6 @@ private fun CadenceRootApp(
                                     .tactilePressScale(interactionSource = fabInteraction)
                                     .size(56.dp)
                                     .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                                    .cadenceGlassSurface(
-                                        shape = CircleShape,
-                                        solidColor = fabBaseColor,
-                                        tintOverride = fabTint,
-                                    )
                                     .clickable(
                                         interactionSource = fabInteraction,
                                         indication = null,
@@ -1011,7 +1157,6 @@ private fun CadenceRootApp(
                                         editingHabit = null
                                         showHabitSheet = true
                                     },
-                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -1040,11 +1185,9 @@ private fun CadenceRootApp(
                                 dockStyle = preferences.dockStyle,
                                 dockScale = preferences.dockScale,
                                 glassStyle = preferences.glassStyle,
+                                soundEngine = soundEngine,
                                 onTabSelected = { tab ->
-                                    if (tab != selectedTab) {
-                                        soundEngine.playTabSelect(tab.ordinal)
-                                        selectedTab = tab
-                                    }
+                                    selectedTab = tab
                                 },
                             )
                         }
@@ -1129,6 +1272,37 @@ private fun CadenceRootApp(
             summary = rewardsSummary,
             soundEngine = soundEngine,
             onDismiss = { showRewardsSheet = false },
+        )
+    }
+
+    val sheetRelease = activeUpdateRelease
+    if (showUpdateSheet && sheetRelease != null) {
+        UpdateAvailableSheet(
+            release = sheetRelease,
+            uiState = updateUiState,
+            soundEngine = soundEngine,
+            onStartDownload = { release -> updateManager.startDownload(release) },
+            onCancelDownload = { updateManager.cancelDownload() },
+            onRequestInstallPermission = { updateManager.requestInstallPermissionAndAutoResume() },
+            onInstallReady = { apkFile, release ->
+                updateManager.launchInstallerOrRequestPermission(apkFile, release)
+            },
+            onSimulatedInstallComplete = {
+                showUpdateSheet = false
+                snackbarData = CadenceSnackbarData(
+                    message = "Simulated update flow completed cleanly",
+                    icon = Icons.Rounded.Check,
+                )
+            },
+            onSkipVersion = { version ->
+                updateManager.skipVersion(version)
+                showUpdateSheet = false
+                snackbarData = CadenceSnackbarData(
+                    message = "Skipped v$version",
+                    icon = Icons.Rounded.Check,
+                )
+            },
+            onDismiss = { showUpdateSheet = false },
         )
     }
 }

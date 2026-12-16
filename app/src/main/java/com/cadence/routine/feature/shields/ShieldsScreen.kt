@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,13 +78,13 @@ import com.cadence.routine.core.designsystem.LocalCadenceGlassStyle
 import com.cadence.routine.core.designsystem.LocalCadenceMotion
 import com.cadence.routine.core.designsystem.ScallopedCookieShape
 import com.cadence.routine.core.designsystem.cadenceTabularMetricStyle
+import com.cadence.routine.core.designsystem.components.CadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.CadenceSnackbarData
 import com.cadence.routine.core.designsystem.components.ExpressiveSwitch
-import com.cadence.routine.core.designsystem.components.LocalCadenceHazeState
+import com.cadence.routine.core.designsystem.components.LiquidBackdropHost
 import com.cadence.routine.core.designsystem.components.ScallopedHaloBadge
 import com.cadence.routine.core.designsystem.components.SurfaceBentoCard
 import com.cadence.routine.core.designsystem.components.TonalBentoCard
-import com.cadence.routine.core.designsystem.components.cadenceGlassSurface
 import com.cadence.routine.core.designsystem.components.cadenceItemPlacement
 import com.cadence.routine.core.designsystem.components.tactilePressScale
 import com.cadence.routine.core.permissions.BatteryOptimizationHelper
@@ -99,7 +100,6 @@ import com.cadence.routine.data.local.HabitLogEntity
 import com.cadence.routine.data.local.entity.ShieldRuleEntity
 import com.cadence.routine.data.local.entity.ShieldRuleType
 import com.cadence.routine.data.preferences.GlassStyle
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -128,7 +128,6 @@ fun ShieldsScreen(
     val fontFamily = LocalCadenceFontFamily.current
     val fontScale = LocalCadenceFontScale.current
     val motion = LocalCadenceMotion.current
-    val hazeState = LocalCadenceHazeState.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -200,31 +199,28 @@ fun ShieldsScreen(
         (usageMillisByPackage.values.sum() / 60_000L).toInt()
     }
 
-    val sourceModifier = if (hazeState != null) {
-        Modifier.hazeSource(state = hazeState, key = "shields")
-    } else {
-        Modifier
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(sourceModifier)
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 16.dp,
-                bottom = 128.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        LiquidBackdropHost(
+            key = "shields",
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 16.dp,
+                    bottom = 128.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             item(key = "shields_header", contentType = "header") {
                 Column(
                     modifier = Modifier
@@ -599,14 +595,16 @@ fun ShieldsScreen(
                 }
             }
         }
+        }
 
         // Floating glass "?" guide button + "+ New Rule" utility pill at TopEnd
+        val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val rulePillTint = when (glassStyle) {
             GlassStyle.SOLID -> MaterialTheme.colorScheme.primary
-            GlassStyle.FROSTED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-            GlassStyle.TRANSPARENT -> MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+            GlassStyle.CLEAR -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBackdrop) 0.58f else 0.78f)
+            GlassStyle.LIQUID_GLASS -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBackdrop) 0.20f else 0.22f)
         }
-        val rulePillFg = if (glassStyle == GlassStyle.TRANSPARENT) {
+        val rulePillFg = if (glassStyle == GlassStyle.LIQUID_GLASS) {
             MaterialTheme.colorScheme.onSurface
         } else {
             MaterialTheme.colorScheme.onPrimary
@@ -620,15 +618,14 @@ fun ShieldsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
+            CadenceGlassSurface(
+                shape = CircleShape,
+                solidColor = colors.card,
+                liquidBlurRadius = 7.dp,
                 modifier = Modifier
                     .tactilePressScale(interactionSource = helpInteraction)
                     .size(38.dp)
                     .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
-                    .cadenceGlassSurface(
-                        shape = CircleShape,
-                        solidColor = colors.card,
-                    )
                     .clickable(
                         interactionSource = helpInteraction,
                         indication = null,
@@ -636,7 +633,6 @@ fun ShieldsScreen(
                         soundEngine.playSoftTap()
                         onSetShieldsIntroDismissed(!shieldsIntroDismissed)
                     },
-                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
@@ -650,15 +646,15 @@ fun ShieldsScreen(
                 )
             }
 
-            Box(
+            CadenceGlassSurface(
+                shape = CircleShape,
+                solidColor = MaterialTheme.colorScheme.primary,
+                liquidBlurRadius = 7.dp,
+                tintOverride = rulePillTint,
+                liquidTintOverride = rulePillTint,
                 modifier = Modifier
                     .tactilePressScale(interactionSource = newRuleInteraction)
                     .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                    .cadenceGlassSurface(
-                        shape = CircleShape,
-                        solidColor = MaterialTheme.colorScheme.primary,
-                        tintOverride = rulePillTint,
-                    )
                     .clickable(
                         interactionSource = newRuleInteraction,
                         indication = null,

@@ -1,5 +1,52 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
+
+fun resolveGitHubCoordinates(projectRoot: File, fallbackOwner: String, fallbackRepo: String): Pair<String, String> {
+    val rawUrl = runCatching {
+        val process = ProcessBuilder("git", "remote", "get-url", "origin")
+            .directory(projectRoot)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() == 0 && output.isNotBlank()) output else null
+    }.getOrNull() ?: runCatching {
+        val gitConfig = File(projectRoot, ".git/config")
+        if (!gitConfig.exists()) {
+            null
+        } else {
+            val lines = gitConfig.readLines()
+            val originIdx = lines.indexOfFirst { it.trim().equals("""[remote "origin"]""", ignoreCase = true) }
+            if (originIdx >= 0) {
+                lines.drop(originIdx + 1)
+                    .takeWhile { !it.trim().startsWith("[") }
+                    .firstOrNull { it.trim().startsWith("url") }
+                    ?.substringAfter("=")
+                    ?.trim()
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    if (!rawUrl.isNullOrBlank()) {
+        val regex = Regex("""github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$""")
+        val match = regex.find(rawUrl.trim())
+        if (match != null) {
+            return match.groupValues[1] to match.groupValues[2]
+        }
+    }
+    return fallbackOwner.trim() to fallbackRepo.trim()
+}
+
+fun escapeBuildConfig(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+val (resolvedGitHubOwner, resolvedGitHubRepo) = resolveGitHubCoordinates(
+    projectRoot = rootProject.projectDir,
+    fallbackOwner = (findProperty("cadence.githubOwner") as? String).orEmpty(),
+    fallbackRepo = (findProperty("cadence.githubRepo") as? String).orEmpty(),
+)
 
 plugins {
     alias(libs.plugins.android.application)
@@ -17,8 +64,11 @@ android {
         applicationId = "com.cadence.routine"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+
+        buildConfigField("String", "GITHUB_OWNER", "\"${escapeBuildConfig(resolvedGitHubOwner)}\"")
+        buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfig(resolvedGitHubRepo)}\"")
 
         vectorDrawables {
             useSupportLibrary = true
@@ -70,6 +120,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -105,6 +156,7 @@ dependencies {
     implementation(libs.dev.chrisbanes.haze.materials)
 
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

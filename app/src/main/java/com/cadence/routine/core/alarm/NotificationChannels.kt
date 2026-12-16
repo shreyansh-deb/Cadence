@@ -17,6 +17,7 @@ object NotificationChannels {
     const val CHANNEL_ALARM = "cadence_alarm"
     const val CHANNEL_LOCKDOWN = "cadence_lockdown"
     const val CHANNEL_SHIELD_MONITOR = "cadence_shield_monitor"
+    const val CHANNEL_UPDATES = "cadence_updates"
 
     fun ensureCreated(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -78,8 +79,23 @@ object NotificationChannels {
             setSound(null, null)
         }
 
+        val updatesChannel = NotificationChannel(
+            CHANNEL_UPDATES,
+            "App Updates",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Alerts when a newer signed Cadence release is available"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
         manager.createNotificationChannels(
-            listOf(gentleChannel, alarmChannel, lockdownChannel, shieldMonitorChannel),
+            listOf(
+                gentleChannel,
+                alarmChannel,
+                lockdownChannel,
+                shieldMonitorChannel,
+                updatesChannel,
+            ),
         )
     }
 }
