@@ -64,7 +64,7 @@ enum class LiquidGlassVariant {
     /** 2-stage Gaussian blur -> non-inverting AGSL refraction, vibrancy, and luminous tint body. */
     TRANSLUCENT_BLURRED,
 
-    /** Ported verbatim from Folio: 1-stage AGSL refraction/aberration + thin clear interior tint + specular rim. */
+    /** 1-stage AGSL edge refraction and dispersion with a light interior tint and specular rim. */
     CRYSTAL_CLEAR,
 }
 
@@ -149,10 +149,9 @@ fun Modifier.liquidGlassBackdropSource(
  * - [LiquidGlassVariant.TRANSLUCENT_BLURRED] ([GlassStyle.TRANSLUCENT]): 2-stage Gaussian blur ([blurRadius], 7–9.dp)
  *   chained into non-inverting AGSL refraction + vibrancy + luminous glass body on API 33+, with low-blur
  *   Haze fallback on API 26–32 / LITE mode.
- * - [LiquidGlassVariant.CRYSTAL_CLEAR] ([GlassStyle.LIQUID_GLASS]): Direct port of Folio's Liquid Glass
- *   (surfaceLayer crop with 1:1 window-coordinate alignment -> [FOLIO_AGSL_LIQUID_GLASS] -> thin
- *   clear interior tint -> radial specular rim gleam + linear rim border) on API 33+, with Folio's
- *   low-opacity fallback on API 26–32 / LITE mode.
+ * - [LiquidGlassVariant.CRYSTAL_CLEAR] ([GlassStyle.LIQUID_GLASS]): single-stage clear optical
+ *   refraction (surfaceLayer crop with window-coordinate alignment -> [CRYSTAL_LIQUID_GLASS_AGSL] ->
+ *   thin clear interior tint -> specular rim) on API 33+, with low-opacity fallback below API 33 or LITE mode.
  */
 @Composable
 fun LiquidGlassBackdropLayer(
@@ -207,7 +206,7 @@ fun LiquidGlassBackdropLayer(
         }
         val agslHolder = remember(useAgsl) {
             if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                FolioLiquidGlassShaderHolder()
+                CrystalLiquidGlassShaderHolder()
             } else {
                 null
             }
@@ -267,7 +266,7 @@ fun LiquidGlassBackdropLayer(
                         }
                         drawLayer(sl)
                     }
-                    // Folio's exact thin clear interior tint over refracted lens + top-left specular gleam
+                    // Thin clear interior tint over refracted lens plus top-left specular gleam
                     drawRect(color = interiorTint)
                     drawSpecularRimHighlight(
                         isDark = isDarkBackdrop,
@@ -453,15 +452,15 @@ private val liquidGlassShaderSupported: Boolean by lazy {
     } else {
         runCatching {
             RuntimeShader(TRANSLUCENT_GLASS_AGSL)
-            RuntimeShader(FOLIO_AGSL_LIQUID_GLASS)
+            RuntimeShader(CRYSTAL_LIQUID_GLASS_AGSL)
             true
         }.getOrDefault(false)
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class FolioLiquidGlassShaderHolder {
-    private val shader = RuntimeShader(FOLIO_AGSL_LIQUID_GLASS)
+private class CrystalLiquidGlassShaderHolder {
+    private val shader = RuntimeShader(CRYSTAL_LIQUID_GLASS_AGSL)
     private var cachedWidth = -1f
     private var cachedHeight = -1f
     private var cachedRadius = -1f
@@ -638,7 +637,7 @@ half4 main(float2 fragCoord) {
 """
 
 @Language("AGSL")
-private const val FOLIO_AGSL_LIQUID_GLASS = """
+private const val CRYSTAL_LIQUID_GLASS_AGSL = """
 uniform shader content;
 uniform float2 size;
 uniform float cornerRadius;

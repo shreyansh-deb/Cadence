@@ -145,7 +145,7 @@ fun AppearanceSheet(
                 }
             }
 
-            // 1. Miniature Wireframe Theme Mode Cards
+            // Theme mode cards
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Theme mode",
@@ -180,7 +180,7 @@ fun AppearanceSheet(
                 }
             }
 
-            // 2. Scalloped Accent Swatches + Material You Toggle
+            // Accent swatches and Material You toggle
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Accent palette",
@@ -287,7 +287,7 @@ fun AppearanceSheet(
                 }
             }
 
-            // 3. Typography Family Live Preview Selector
+            // Typography selector
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Typography",
@@ -315,7 +315,7 @@ fun AppearanceSheet(
                 }
             }
 
-            // 4. Dock Style Visual Chips + 3-Way Glass Surface Mode
+            // Dock style and glass mode
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Floating dock & glass",
@@ -427,7 +427,7 @@ fun AppearanceSheet(
                 }
             }
 
-            // 4. Full-Width Dock Size & Font Scale Sliders with Tick Marks
+            // Dock size and font scale sliders
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = colors.sheetField,

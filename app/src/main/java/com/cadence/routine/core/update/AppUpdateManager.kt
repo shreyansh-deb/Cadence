@@ -442,9 +442,9 @@ class AppUpdateManager(
             normalizedVersion = "9.9.9",
             releaseTitle = "Cadence v9.9.9 Preview",
             changelogBody = """
-                * **Liquid Glass Edge Optics** — Real-time AGSL edge refraction and directional specular rim highlights across floating controls.
-                * **Background Auto-Updater** — Seamless streaming APK downloads and one-tap in-place installation.
-                * **120fps Tuning** — Smoother scroll physics and battery-smart Focus Shields.
+                * **Liquid Glass Optics** - Real-time edge refraction and directional rim highlights across floating controls.
+                * **Background Auto-Updater** - Streaming APK downloads and one-tap in-place installation.
+                * **Performance Tuning** - Smoother list scrolling and battery-conscious Focus Shields.
             """.trimIndent(),
             publishedAtIso = "2026-12-15T12:00:00Z",
             htmlUrl = "",

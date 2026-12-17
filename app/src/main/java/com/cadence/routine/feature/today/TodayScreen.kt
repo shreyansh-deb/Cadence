@@ -3,6 +3,7 @@ package com.cadence.routine.feature.today
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -70,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -95,7 +98,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cadence.routine.core.alarm.ActiveQuietState
+import com.cadence.routine.core.alarm.QuietWindowEvaluator
 import com.cadence.routine.core.audio.CadenceSoundEngine
+import com.cadence.routine.data.local.entity.QuietAfterWindowPolicy
 import com.cadence.routine.core.designsystem.FourLeafCloverShape
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceFontFamily
@@ -143,13 +149,16 @@ fun TodayScreen(
     onDismissHydrationSpotlight: () -> Unit = {},
     soundEngine: CadenceSoundEngine,
     rewardsSummary: RewardsSummary = RewardsSummary(),
+    activeQuietState: ActiveQuietState = ActiveQuietState(),
+    heldRemindersCount: Int = 0,
+    onResumeManualPause: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     onCycleTheme: () -> Unit,
     onIncrementIntervalHabit: (HabitEntity) -> Unit,
     onDecrementIntervalHabit: (HabitEntity) -> Unit,
     onResetIntervalHabit: (HabitEntity) -> Unit,
-    onToggleHabit: (HabitWithLog) -> Unit,
+    onSetHabitCompleted: (HabitWithLog, Boolean) -> Unit,
     onAddHabitClick: () -> Unit,
     onSeedStarterRoutine: () -> Unit,
     onShowSnackbar: (CadenceSnackbarData) -> Unit,
@@ -218,6 +227,20 @@ fun TodayScreen(
                         text = "Today",
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            if (activeQuietState.isActive) {
+                item(key = "quiet_status_banner", contentType = "quiet_banner") {
+                    QuietStatusBanner(
+                        state = activeQuietState,
+                        heldCount = heldRemindersCount,
+                        onResumeNow = {
+                            soundEngine.playToggle(false)
+                            onResumeManualPause()
+                        },
+                        modifier = cadenceItemPlacement(motion.animationsEnabled),
                     )
                 }
             }
@@ -343,7 +366,7 @@ fun TodayScreen(
                             soundEngine = soundEngine,
                             streakDays = rewardsSummary.perHabitStreaks[item.habit.id] ?: 0,
                             isHighlighted = item.habit.id == highlightedHabitId,
-                            onToggle = { onToggleHabit(item) },
+                            onSetCompleted = { completed -> onSetHabitCompleted(item, completed) },
                             modifier = cadenceItemPlacement(motion.animationsEnabled),
                         )
                     }
@@ -400,7 +423,7 @@ fun TodayScreen(
                                 soundEngine = soundEngine,
                                 streakDays = rewardsSummary.perHabitStreaks[item.habit.id] ?: 0,
                                 isHighlighted = item.habit.id == highlightedHabitId,
-                                onToggle = { onToggleHabit(item) },
+                                onSetCompleted = { completed -> onSetHabitCompleted(item, completed) },
                                 modifier = cadenceItemPlacement(motion.animationsEnabled),
                             )
                         }
@@ -843,7 +866,7 @@ private fun MorphingIntervalHeroCard(
 private fun TodayHabitCard(
     item: HabitWithLog,
     soundEngine: CadenceSoundEngine,
-    onToggle: () -> Unit,
+    onSetCompleted: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     streakDays: Int = 0,
     isHighlighted: Boolean = false,
@@ -853,25 +876,27 @@ private fun TodayHabitCard(
     val fontScale = LocalCadenceFontScale.current
     val motion = LocalCadenceMotion.current
     val viewConfig = LocalViewConfiguration.current
+    val cardScope = rememberCoroutineScope()
 
     val habit = item.habit
     val spec = colors.tonalBento(habit.resolvedColorTone())
     val strictness = habit.resolvedStrictness()
 
     val latestIsCompleted by rememberUpdatedState(item.isCompleted)
-    val latestOnToggle by rememberUpdatedState(onToggle)
+    val latestOnSetCompleted by rememberUpdatedState(onSetCompleted)
 
     var isHolding by remember { mutableStateOf(false) }
     var holdTargetToComplete by remember { mutableStateOf(!item.isCompleted) }
     var holdGestureNonce by remember { mutableIntStateOf(0) }
-    var holdHandledThisGesture by remember { mutableStateOf(false) }
+    var didComplete by remember(habit.id, item.isCompleted) { mutableStateOf(false) }
+    var visualCompletedOverride by remember(habit.id, item.isCompleted) { mutableStateOf(item.isCompleted) }
     var touchOriginLocal by remember { mutableStateOf(Offset.Zero) }
-    val holdAnimatable = remember { Animatable(0f) }
-    val holdProgressState = remember { holdAnimatable.asState() }
-    val completionBloom = remember { Animatable(0f) }
-    val completionBloomState = remember { completionBloom.asState() }
-    val popScaleAnim = remember { Animatable(1f) }
-    val popScaleState = remember { popScaleAnim.asState() }
+    val holdAnimatable = remember(habit.id, item.isCompleted) { Animatable(0f) }
+    val holdProgressState = remember(habit.id, item.isCompleted) { holdAnimatable.asState() }
+    val completionBloom = remember(habit.id) { Animatable(0f) }
+    val completionBloomState = remember(habit.id) { completionBloom.asState() }
+    val popScaleAnim = remember(habit.id) { Animatable(1f) }
+    val popScaleState = remember(habit.id) { popScaleAnim.asState() }
 
     var tapHintMessage by remember { mutableStateOf<String?>(null) }
     var tapHintNonce by remember { mutableIntStateOf(0) }
@@ -885,42 +910,55 @@ private fun TodayHabitCard(
 
     val activeHoldDurationMs = if (holdTargetToComplete) 2_000L else 1_500L
 
-    LaunchedEffect(isHolding, holdGestureNonce) {
-        if (isHolding && !holdHandledThisGesture) {
-            val durationMs = if (holdTargetToComplete) 2_000L else 1_500L
-            val durationNs = durationMs * 1_000_000.0
-            val tickIntervalMs = if (holdTargetToComplete) 400L else 500L
-            val totalBuckets = (durationMs / tickIntervalMs).toInt()
-            if (holdAnimatable.value > 0f) {
-                holdAnimatable.snapTo(0f)
+    // Keyed ONLY on holdGestureNonce so setting isHolding = false NEVER cancels persistence or bloom!
+    LaunchedEffect(holdGestureNonce) {
+        if (holdGestureNonce == 0 || didComplete) return@LaunchedEffect
+
+        val targetComplete = holdTargetToComplete
+        val durationMs = if (targetComplete) 2_000L else 1_500L
+        val durationNs = durationMs * 1_000_000.0
+        val tickIntervalMs = if (targetComplete) 400L else 500L
+        val totalBuckets = (durationMs / tickIntervalMs).toInt()
+        if (holdAnimatable.value > 0f) {
+            holdAnimatable.snapTo(0f)
+        }
+
+        var lastBucket = 0
+        var progress = 0f
+        var lastTimeNs = withFrameNanos { it }
+        while (isHolding && !didComplete) {
+            val nowNs = withFrameNanos { it }
+            val deltaNs = (nowNs - lastTimeNs).coerceAtLeast(0L)
+            lastTimeNs = nowNs
+            progress = (progress + (deltaNs / durationNs).toFloat()).coerceIn(0f, 1f)
+            holdAnimatable.snapTo(progress)
+            val bucket = (progress * totalBuckets.toFloat()).toInt()
+            if (bucket in 1 until totalBuckets && bucket > lastBucket) {
+                lastBucket = bucket
+                soundEngine.playDetentTick()
             }
-            var lastBucket = 0
-            var progress = 0f
-            var lastTimeNs = withFrameNanos { it }
-            while (isHolding && !holdHandledThisGesture) {
-                val nowNs = withFrameNanos { it }
-                val deltaNs = (nowNs - lastTimeNs).coerceAtLeast(0L)
-                lastTimeNs = nowNs
-                progress = (progress + (deltaNs / durationNs).toFloat()).coerceIn(0f, 1f)
-                holdAnimatable.snapTo(progress)
-                val bucket = (progress * totalBuckets.toFloat()).toInt()
-                if (bucket in 1 until totalBuckets && bucket > lastBucket) {
-                    lastBucket = bucket
-                    soundEngine.playDetentTick()
+            if (progress >= 1f) {
+                didComplete = true
+                visualCompletedOverride = targetComplete
+                isHolding = false
+                tapHintMessage = null
+                if (targetComplete) {
+                    soundEngine.playHabitComplete()
+                } else {
+                    soundEngine.playUndoOrDelete()
                 }
-                if (progress >= 1f) {
-                    holdHandledThisGesture = true
-                    isHolding = false
-                    tapHintMessage = null
-                    if (holdTargetToComplete) {
-                        soundEngine.playHabitComplete()
+                // Persist BEFORE any visual animations so the card never drops completion on transition
+                latestOnSetCompleted(targetComplete)
+                holdAnimatable.snapTo(1f)
+                if (targetComplete) {
+                    cardScope.launch {
                         completionBloom.snapTo(1f)
-                        launch {
-                            completionBloom.animateTo(
-                                targetValue = 0f,
-                                animationSpec = tween(durationMillis = 240),
-                            )
-                        }
+                        completionBloom.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 240),
+                        )
+                    }
+                    cardScope.launch {
                         popScaleAnim.snapTo(0.975f)
                         popScaleAnim.animateTo(
                             targetValue = 1.025f,
@@ -929,20 +967,17 @@ private fun TodayHabitCard(
                                 stiffness = Spring.StiffnessHigh,
                             ),
                         )
-                        launch {
-                            popScaleAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = motion.snappyDockSpring(),
-                            )
-                        }
-                    } else {
-                        soundEngine.playUndoOrDelete()
+                        popScaleAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = motion.snappyDockSpring(),
+                        )
                     }
-                    latestOnToggle()
-                    holdAnimatable.snapTo(0f)
                 }
+                break
             }
-        } else if (!holdHandledThisGesture && holdAnimatable.value > 0f) {
+        }
+
+        if (!didComplete && holdAnimatable.value > 0f) {
             holdAnimatable.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
@@ -953,10 +988,12 @@ private fun TodayHabitCard(
         }
     }
 
+    val visualCompleted = if (didComplete) visualCompletedOverride else item.isCompleted
+
     val scaleState = animateFloatAsState(
         targetValue = when {
             isHolding -> 0.975f
-            item.isCompleted -> 0.988f
+            visualCompleted -> 0.988f
             else -> 1f
         },
         animationSpec = motion.snappyDockSpring(),
@@ -966,7 +1003,7 @@ private fun TodayHabitCard(
     val containerBg by animateColorAsState(
         targetValue = when {
             isHighlighted -> MaterialTheme.colorScheme.primaryContainer
-            item.isCompleted -> colors.card.copy(alpha = 0.68f)
+            visualCompleted -> colors.card.copy(alpha = 0.68f)
             else -> colors.card
         },
         animationSpec = motion.expressiveSpring(),
@@ -974,12 +1011,12 @@ private fun TodayHabitCard(
     )
 
     val badgeBg by animateColorAsState(
-        targetValue = if (item.isCompleted) colors.emerald else spec.start,
+        targetValue = if (visualCompleted) colors.emerald else spec.start,
         animationSpec = motion.expressiveSpring(),
         label = "habit_badge_bg",
     )
-    val badgeFg = if (item.isCompleted) colors.onEmerald else spec.onContainer
-    val haloTone = if (item.isCompleted) colors.emerald else spec.pillContainer
+    val badgeFg = if (visualCompleted) colors.onEmerald else spec.onContainer
+    val haloTone = if (visualCompleted) colors.emerald else spec.pillContainer
     val habitAccent = if (holdTargetToComplete) spec.pillContainer else colors.coral
     val perimeterGlowColor = if (colors.isDark) {
         lerp(habitAccent, Color.White, 0.35f)
@@ -1014,7 +1051,7 @@ private fun TodayHabitCard(
                 val touchSlop = viewConfig.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.isConsumed) return@awaitEachGesture
+                    if (down.isConsumed || didComplete) return@awaitEachGesture
 
                     val downUptimeMs = SystemClock.uptimeMillis()
                     val disambiguationDeadlineMs = downUptimeMs + 150L
@@ -1024,9 +1061,8 @@ private fun TodayHabitCard(
                     touchOriginLocal = startPos
                     tapHintMessage = null
                     holdTargetToComplete = !startedCompleted
-                    holdHandledThisGesture = false
 
-                    // Phase 1 (0..150ms): yield to vertical LazyColumn scrolling or child buttons
+                    // Disambiguation window (0..150ms): yield to vertical LazyColumn scrolling or child buttons
                     var yieldedToScrollOrChild = false
                     var liftedInDisambiguation = false
                     while (true) {
@@ -1067,9 +1103,9 @@ private fun TodayHabitCard(
                         return@awaitEachGesture
                     }
 
-                    // Phase 2 (>= 150ms): lock pointer onto this card until finger physically lifts
-                    holdGestureNonce += 1
+                    // Locked hold (>= 150ms): consume drag until finger lifts or completion triggers
                     isHolding = true
+                    holdGestureNonce += 1
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1080,16 +1116,20 @@ private fun TodayHabitCard(
                         change.consume()
                     }
 
-                    isHolding = false
-                    val totalElapsedMs = SystemClock.uptimeMillis() - downUptimeMs
-                    if (!holdHandledThisGesture && totalElapsedMs < 450L) {
-                        soundEngine.playSoftTap()
-                        tapHintMessage = if (startedCompleted) {
-                            "Hold 1.5s or tap Undo"
-                        } else {
-                            "Hold 2s to complete"
+                    if (!didComplete) {
+                        isHolding = false
+                        val totalElapsedMs = SystemClock.uptimeMillis() - downUptimeMs
+                        if (totalElapsedMs < 450L) {
+                            soundEngine.playSoftTap()
+                            tapHintMessage = if (startedCompleted) {
+                                "Hold 1.5s or tap Undo"
+                            } else {
+                                "Hold 2s to complete"
+                            }
+                            tapHintNonce += 1
                         }
-                        tapHintNonce += 1
+                    } else {
+                        isHolding = false
                     }
                 }
             },
@@ -1102,7 +1142,7 @@ private fun TodayHabitCard(
                         val p = holdProgressState.value
                         val bloom = completionBloomState.value
                         val cornerPx = 24.dp.toPx()
-                        if (p > 0.001f) {
+                        if (p > 0.001f && !didComplete) {
                             val center = if (touchOriginLocal == Offset.Zero) {
                                 Offset(size.width * 0.5f, size.height * 0.5f)
                             } else {
@@ -1127,8 +1167,8 @@ private fun TodayHabitCard(
                                 size = size,
                             )
                         }
-                        if (p > 0.001f || bloom > 0.001f) {
-                            val borderAlpha = maxOf(p * 0.85f, bloom * 0.90f)
+                        if ((p > 0.001f && !didComplete) || bloom > 0.001f) {
+                            val borderAlpha = if (didComplete) bloom * 0.90f else maxOf(p * 0.85f, bloom * 0.90f)
                             val strokeW = if (bloom > 0.01f) 2.25.dp.toPx() else 1.75.dp.toPx()
                             drawRoundRect(
                                 color = perimeterGlowColor.copy(alpha = borderAlpha),
@@ -1147,21 +1187,21 @@ private fun TodayHabitCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ScallopedHaloBadge(
-                    icon = if (item.isCompleted) Icons.Rounded.Check else habitIconFor(habit.resolvedIconKey()),
+                    icon = if (visualCompleted) Icons.Rounded.Check else habitIconFor(habit.resolvedIconKey()),
                     badgeColor = badgeBg,
                     iconTint = badgeFg,
                     haloColor = haloTone,
                     badgeSize = 44.dp,
                     iconSize = 20.dp,
-                    coreShape = if (item.isCompleted) {
+                    coreShape = if (visualCompleted) {
                         CircleShape
                     } else {
                         ScallopedCookieShape(lobes = 8, depthFraction = 0.11f)
                     },
-                    coreRotationDegrees = { 45f * holdProgressState.value },
-                    contentDescription = if (item.isCompleted) "Completed" else null,
+                    coreRotationDegrees = { if (didComplete) 0f else 45f * holdProgressState.value },
+                    contentDescription = if (visualCompleted) "Completed" else null,
                     modifier = Modifier.graphicsLayer {
-                        val badgeScale = 1f + 0.12f * holdProgressState.value
+                        val badgeScale = if (didComplete) 1f else 1f + 0.12f * holdProgressState.value
                         scaleX = badgeScale
                         scaleY = badgeScale
                     },
@@ -1174,13 +1214,13 @@ private fun TodayHabitCard(
                     Text(
                         text = habit.title,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            textDecoration = if (item.isCompleted) {
+                            textDecoration = if (visualCompleted) {
                                 TextDecoration.LineThrough
                             } else {
                                 TextDecoration.None
                             },
                         ),
-                        color = if (item.isCompleted) {
+                        color = if (visualCompleted) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -1201,27 +1241,29 @@ private fun TodayHabitCard(
                     }
                     val displayedSubLine = tapHintMessage ?: holdStatusLabel ?: detailLine
                     val accentSubLine = tapHintMessage != null || holdStatusLabel != null
-                    AnimatedContent(
-                        targetState = displayedSubLine,
+                    Crossfade(
+                        targetState = displayedSubLine to accentSubLine,
+                        animationSpec = tween(durationMillis = 120),
                         label = "habit_card_subline",
-                    ) { line ->
+                    ) { (line, isAccented) ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = if (accentSubLine) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (isAccented) FontWeight.SemiBold else FontWeight.Normal,
                             ),
-                            color = if (accentSubLine) {
+                            color = if (isAccented) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
 
-                if (item.isCompleted) {
+                if (visualCompleted) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1253,7 +1295,7 @@ private fun TodayHabitCard(
                                     indication = null,
                                 ) {
                                     soundEngine.playUndoOrDelete()
-                                    onToggle()
+                                    latestOnSetCompleted(false)
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1357,8 +1399,9 @@ private fun HoldTimeOrProgressPill(
     fontFamily: androidx.compose.ui.text.font.FontFamily,
     fontScale: Float,
 ) {
-    AnimatedContent(
+    Crossfade(
         targetState = isHolding,
+        animationSpec = tween(durationMillis = 120),
         label = "hold_time_progress_pill",
     ) { holding ->
         if (holding) {
@@ -1572,6 +1615,90 @@ private fun HydrationSpotlightBanner(
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(14.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuietStatusBanner(
+    state: ActiveQuietState,
+    heldCount: Int,
+    onResumeNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fontFamily = LocalCadenceFontFamily.current
+    val fontScale = LocalCadenceFontScale.current
+    val resumeInteraction = remember { MutableInteractionSource() }
+
+    val untilPart = if (state.endsAtEpochMs > 0L) {
+        " until ${QuietWindowEvaluator.formatEpochTime(state.endsAtEpochMs)}"
+    } else {
+        ""
+    }
+    val headline = "${state.label}$untilPart"
+    val subline = when (state.effectivePolicy) {
+        QuietAfterWindowPolicy.DROP -> "All alarms & snoozes paused"
+        QuietAfterWindowPolicy.HOLD_AND_RESUME -> if (heldCount > 0) {
+            "$heldCount ${if (heldCount == 1) "reminder" else "reminders"} held"
+        } else {
+            "Holding reminders until ended"
+        }
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsPaused,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "$headline  •  $subline",
+                style = cadenceTabularMetricStyle(
+                    fontFamily = fontFamily,
+                    sizeSp = 12.5f,
+                    fontScale = fontScale,
+                    weight = FontWeight.Medium,
+                ),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.isManual) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .tactilePressScale(interactionSource = resumeInteraction)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = resumeInteraction,
+                            indication = null,
+                            onClick = onResumeNow,
+                        ),
+                ) {
+                    Text(
+                        text = "Resume Now",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }

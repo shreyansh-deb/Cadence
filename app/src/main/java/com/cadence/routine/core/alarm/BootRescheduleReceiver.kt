@@ -3,6 +3,7 @@ package com.cadence.routine.core.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.ContextCompat
 import com.cadence.routine.CadenceApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Re-arms all active habit schedules after reboot, clock/timezone edits,
- * or exact-alarm permission changes.
+ * or exact-alarm permission changes, and restores/resumes any queued frozen reminders.
  */
 class BootRescheduleReceiver : BroadcastReceiver() {
 
@@ -26,6 +27,20 @@ class BootRescheduleReceiver : BroadcastReceiver() {
             try {
                 NotificationChannels.ensureCreated(context)
                 app.container.habitAlarmScheduler.rescheduleAllActiveHabits()
+                val quietState = QuietWindowEndReceiver.reconcileEndBoundarySchedule(context)
+                val frozenCount = app.container.cadenceRepository.getFrozenReminderCount()
+                if (frozenCount > 0 && !quietState.isActive) {
+                    if (FrozenReminderResumer.isRingerNormal(context)) {
+                        FrozenReminderResumer.resumeQueuedReminders(context)
+                    } else {
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                context,
+                                ReminderFreezeWatcherService.startWatchIntent(context),
+                            )
+                        }
+                    }
+                }
             } finally {
                 pendingResult.finish()
             }

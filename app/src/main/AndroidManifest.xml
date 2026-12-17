@@ -104,6 +104,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".core.alarm.QuietWindowEndReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".core.alarm.BootRescheduleReceiver"
             android:exported="true">
             <intent-filter>

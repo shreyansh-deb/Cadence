@@ -110,8 +110,8 @@ fun AppIconThumbnail(
 }
 
 /**
- * 100% solid opaque searchable multi-select app picker bottom sheet powered by
- * [InstalledAppsRepository] icon cache for 120fps scrolling.
+ * Searchable multi-select app picker bottom sheet backed by
+ * [InstalledAppsRepository] cached launcher icons.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

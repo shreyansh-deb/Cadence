@@ -2,17 +2,22 @@ package com.cadence.routine.data.repository
 
 import androidx.compose.runtime.Immutable
 import com.cadence.routine.data.local.CadenceDao
+import com.cadence.routine.data.local.FrozenReminderDao
 import com.cadence.routine.data.local.FrequencyType
 import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitIconKey
 import com.cadence.routine.data.local.HabitLogEntity
+import com.cadence.routine.data.local.QuietWindowDao
 import com.cadence.routine.data.local.ShieldRuleDao
 import com.cadence.routine.data.local.StrictnessTier
+import com.cadence.routine.data.local.entity.FrozenReminderEntity
+import com.cadence.routine.data.local.entity.QuietWindowEntity
 import com.cadence.routine.data.local.entity.ShieldRuleEntity
 import com.cadence.routine.data.local.entity.ShieldRuleType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -26,6 +31,8 @@ data class HabitWithLog(
 class CadenceRepository(
     private val dao: CadenceDao,
     private val shieldDao: ShieldRuleDao,
+    private val frozenDao: FrozenReminderDao? = null,
+    private val quietWindowDao: QuietWindowDao? = null,
 ) {
 
     fun observeAllHabits(): Flow<List<HabitEntity>> = dao.observeAllHabits()
@@ -203,10 +210,14 @@ class CadenceRepository(
 
     suspend fun setHabitActive(habitId: Long, isActive: Boolean) {
         dao.setHabitActive(habitId, isActive)
+        if (!isActive) {
+            frozenDao?.deleteByHabitId(habitId)
+        }
     }
 
     suspend fun deleteHabit(habitId: Long) {
         dao.deleteHabitById(habitId)
+        frozenDao?.deleteByHabitId(habitId)
     }
 
     suspend fun seedStarterRoutineIfEmpty(): Boolean {
@@ -317,15 +328,6 @@ class CadenceRepository(
         return true
     }
 
-    suspend fun ensureTestHabit(): HabitEntity {
-        val active = dao.getActiveHabitsOnce()
-        active.firstOrNull()?.let { return it }
-        val all = dao.getAllHabitsOnce()
-        all.firstOrNull()?.let { return it }
-        seedStarterRoutineIfEmpty()
-        return dao.getAllHabitsOnce().first()
-    }
-
     suspend fun resetAllGracePasses() {
         shieldDao.resetAllGracePasses()
     }
@@ -381,9 +383,61 @@ class CadenceRepository(
         return targetHabit
     }
 
+    fun observeFrozenReminders(): Flow<List<FrozenReminderEntity>> =
+        frozenDao?.observeAll() ?: flowOf(emptyList())
+
+    suspend fun getFrozenRemindersOnce(): List<FrozenReminderEntity> =
+        frozenDao?.getAllOnce().orEmpty()
+
+    suspend fun getFrozenReminderCount(): Int =
+        frozenDao?.countOnce() ?: 0
+
+    suspend fun enqueueFrozenReminder(entry: FrozenReminderEntity) {
+        frozenDao?.upsert(entry)
+    }
+
+    suspend fun removeFrozenReminder(habitId: Long) {
+        frozenDao?.deleteByHabitId(habitId)
+    }
+
+    suspend fun clearAllFrozenReminders() {
+        frozenDao?.clearAll()
+    }
+
+    fun observeQuietWindows(): Flow<List<QuietWindowEntity>> =
+        quietWindowDao?.observeAll() ?: flowOf(emptyList())
+
+    suspend fun getAllQuietWindowsOnce(): List<QuietWindowEntity> =
+        quietWindowDao?.getAllOnce().orEmpty()
+
+    suspend fun getEnabledQuietWindowsOnce(): List<QuietWindowEntity> =
+        quietWindowDao?.getAllEnabled().orEmpty()
+
+    suspend fun saveQuietWindow(window: QuietWindowEntity): Long {
+        val targetDao = quietWindowDao ?: return 0L
+        return targetDao.upsert(window)
+    }
+
+    suspend fun setQuietWindowEnabled(windowId: Long, enabled: Boolean) {
+        quietWindowDao?.setEnabled(windowId, enabled)
+    }
+
+    suspend fun deleteQuietWindow(windowId: Long) {
+        quietWindowDao?.deleteById(windowId)
+    }
+
+    suspend fun deleteTestQuietWindows() {
+        quietWindowDao?.deleteTestWindows()
+    }
+
     suspend fun clearAllDatabaseData() {
         dao.deleteAllLogs()
         dao.deleteAllHabits()
         shieldDao.deleteAllRules()
+        frozenDao?.clearAll()
+        quietWindowDao?.let { qDao ->
+            qDao.deleteAllWindows()
+            qDao.insertAll(QuietWindowEntity.defaultSeeds())
+        }
     }
 }

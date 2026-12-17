@@ -2,6 +2,7 @@ package com.cadence.routine.core.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.SoundPool
 import com.cadence.routine.core.haptics.HapticsEngine
 import com.cadence.routine.data.preferences.SoundProfile
@@ -27,7 +28,7 @@ import kotlin.math.sin
  * Each [SoundProfile] uses a fundamentally distinct DSP synthesis recipe:
  * - [SoundProfile.DROPLET]: exponential upward liquid pitch glides filtered at 2,200 Hz.
  * - [SoundProfile.WOOD]: 4ms band-passed mallet noise transient + damped hollow sine + 2.76x marimba partial filtered at 1,800 Hz.
- * - [SoundProfile.GLASS]: layered 1.0x / 2.42x / 3.85x frosted-crystal harmonics with airy 110-220ms decay filtered at 2,900 Hz.
+ * - [SoundProfile.GLASS]: layered 1.0x / 2.42x / 3.85x crystal harmonics with airy 110-220ms decay filtered at 2,900 Hz.
  */
 class CadenceSoundEngine(
     context: Context,
@@ -60,6 +61,9 @@ class CadenceSoundEngine(
     }
 
     private val appContext = context.applicationContext
+    private val audioManager by lazy {
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     private val sampleRate = 44_100
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -71,6 +75,9 @@ class CadenceSoundEngine(
 
     @Volatile
     var soundProfile: SoundProfile = SoundProfile.DROPLET
+
+    @Volatile
+    var respectRingerMode: Boolean = true
 
     private val loadedSoundIds = ConcurrentHashMap.newKeySet<Int>()
     private val soundIdTable = ConcurrentHashMap<Pair<SoundProfile, SfxKey>, Int>()
@@ -103,7 +110,9 @@ class CadenceSoundEngine(
                         val queuedKey = pendingKey
                         if (queuedKey != null && soundIdTable[queuedKey] == sampleId) {
                             val ageMs = System.currentTimeMillis() - pendingRequestedAtMs
-                            if (ageMs in 0..450L && soundEnabled) {
+                            val ringerAllowsSound = !respectRingerMode ||
+                                (audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL) == AudioManager.RINGER_MODE_NORMAL
+                            if (ageMs in 0..450L && soundEnabled && ringerAllowsSound) {
                                 replayGain = pendingGain
                             }
                             pendingKey = null
@@ -183,13 +192,19 @@ class CadenceSoundEngine(
     }
 
     private fun play(key: SfxKey, profile: SoundProfile) {
-        when (key.hapticKind) {
-            HapticKind.TICK -> hapticsEngine?.tick()
-            HapticKind.CLICK -> hapticsEngine?.click()
-            HapticKind.DOUBLE_CLICK -> hapticsEngine?.confirm()
+        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        val allowHaptics = !respectRingerMode || ringerMode != AudioManager.RINGER_MODE_SILENT
+        val allowSound = !respectRingerMode || ringerMode == AudioManager.RINGER_MODE_NORMAL
+
+        if (allowHaptics) {
+            when (key.hapticKind) {
+                HapticKind.TICK -> hapticsEngine?.tick()
+                HapticKind.CLICK -> hapticsEngine?.click()
+                HapticKind.DOUBLE_CLICK -> hapticsEngine?.confirm()
+            }
         }
 
-        if (!soundEnabled) return
+        if (!soundEnabled || !allowSound) return
         val slider = soundVolume.coerceIn(0f, 1f)
         if (slider <= 0.01f) return
 
@@ -259,9 +274,7 @@ class CadenceSoundEngine(
         return normalizeAndConvert(tailSafe, peakTarget = key.peakTarget)
     }
 
-    // -------------------------------------------------------------------------
-    // Profile 1: DROPLET — Pure exponential liquid sine glides & bubble chimes
-    // -------------------------------------------------------------------------
+    // Profile 1: DROPLET - pure exponential liquid sine glides and bubble chimes
 
     private fun synthDropletBank(key: SfxKey): DoubleArray = when (key) {
         SfxKey.SOFT_TAP -> liquidBubble(fStart = 410.0, fEnd = 700.0, durationSec = 0.044)
@@ -329,9 +342,7 @@ class CadenceSoundEngine(
         return buffer
     }
 
-    // -------------------------------------------------------------------------
-    // Profile 2: WOOD — 4ms mallet noise transient + hollow sine + 2.76x marimba bar
-    // -------------------------------------------------------------------------
+    // Profile 2: WOOD - 4ms mallet noise transient, hollow sine, and 2.76x marimba bar
 
     private fun synthWoodBank(key: SfxKey): DoubleArray = when (key) {
         SfxKey.SOFT_TAP -> woodKnock(fundamentalHz = 365.0, durationSec = 0.048, decayRate = 82.0)
@@ -419,9 +430,7 @@ class CadenceSoundEngine(
         return buffer
     }
 
-    // -------------------------------------------------------------------------
-    // Profile 3: GLASS — Frosted crystal 1.0x + 2.42x + 3.85x harmonics, 110-220ms decay
-    // -------------------------------------------------------------------------
+    // Profile 3: GLASS - crystal 1.0x + 2.42x + 3.85x harmonics, 110-220ms decay
 
     private fun synthGlassBank(key: SfxKey): DoubleArray = when (key) {
         SfxKey.SOFT_TAP -> crystalNote(fundamentalHz = 587.33, durationSec = 0.115, decayRate = 28.0)

@@ -22,7 +22,9 @@ import androidx.core.content.ContextCompat
 import com.cadence.routine.CadenceApplication
 import com.cadence.routine.core.permissions.CadencePermissions
 import com.cadence.routine.data.local.FrequencyType
+import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
+import com.cadence.routine.data.local.StrictnessTier
 import com.cadence.routine.feature.lockdown.LockdownActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +70,10 @@ class CadenceAlarmService : Service() {
     private var currentLockdownHabitId: Long = -1L
     private var currentLockdownTestTrigger: Boolean = false
     private var currentIsLockdown: Boolean = false
+    private var currentTitle: String = "Cadence Reminder"
+    private var currentSubtitle: String = ""
+    private var currentColorTone: HabitColorTone = HabitColorTone.PLUM
+    private var currentFrequency: FrequencyType = FrequencyType.DAILY
 
     private val screenUnlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
@@ -96,24 +102,54 @@ class CadenceAlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val habitId = intent?.getLongExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, 1L)
-            ?.takeIf { it > 0L } ?: 1L
+        val rawHabitId = intent?.getLongExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, -1L) ?: -1L
+        val isTestTrigger = TestTriggerConstants.isTest(
+            habitId = rawHabitId,
+            isTestTrigger = intent?.getBooleanExtra(TestTriggerConstants.EXTRA_IS_TEST_TRIGGER, false) == true,
+        )
+        val habitId = if (isTestTrigger && rawHabitId <= 0L) {
+            TestTriggerConstants.TEST_HABIT_ID
+        } else {
+            rawHabitId
+        }
         val isLockdown = intent?.getBooleanExtra(EXTRA_IS_LOCKDOWN, false) == true
-        val isTestTrigger = intent?.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, false) == true
+        val modeConfig = modeConfigFor(
+            if (isLockdown) StrictnessTier.LOCKDOWN else StrictnessTier.ALARM,
+        )
         val habitTitle = intent?.getStringExtra(EXTRA_HABIT_TITLE)
-            ?.takeIf { it.isNotBlank() } ?: "Cadence Reminder"
-        val habitSubtitle = intent?.getStringExtra(EXTRA_HABIT_SUBTITLE).orEmpty()
-        val isInterval = intent?.getBooleanExtra(EXTRA_IS_INTERVAL, false) == true
+            ?: intent?.getStringExtra(HabitAlarmScheduler.EXTRA_TITLE)
+            ?: if (isTestTrigger) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+        val resolvedTitle = habitTitle.ifBlank {
+            if (isTestTrigger) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+        }
+        val habitSubtitle = intent?.getStringExtra(EXTRA_HABIT_SUBTITLE)
+            ?: intent?.getStringExtra(HabitAlarmScheduler.EXTRA_SUBTITLE)
+            ?: if (isTestTrigger) TestTriggerConstants.TEST_SUBTITLE else ""
+        val toneRaw = intent?.getStringExtra(HabitAlarmScheduler.EXTRA_COLOR_TONE)
+        val resolvedTone = runCatching {
+            if (!toneRaw.isNullOrBlank()) HabitColorTone.valueOf(toneRaw) else HabitColorTone.PLUM
+        }.getOrDefault(HabitColorTone.PLUM)
+        val freqRaw = intent?.getStringExtra(HabitAlarmScheduler.EXTRA_FREQUENCY_TYPE)
+        val isInterval = if (isTestTrigger && habitId == TestTriggerConstants.TEST_HABIT_ID) {
+            TestTriggerConstants.TEST_IS_INTERVAL
+        } else {
+            intent?.getBooleanExtra(EXTRA_IS_INTERVAL, false) == true
+        }
+        val resolvedFrequency = runCatching {
+            if (!freqRaw.isNullOrBlank()) FrequencyType.valueOf(freqRaw) else if (isInterval) FrequencyType.INTERVAL else FrequencyType.DAILY
+        }.getOrDefault(if (isInterval) FrequencyType.INTERVAL else FrequencyType.DAILY)
 
-        val notifId = AlarmNotificationHelper.notificationIdForHabit(habitId)
+        val notifId = AlarmNotificationHelper.notificationIdForHabit(habitId, isTestTrigger)
         val notification = AlarmNotificationHelper.buildAlarmServiceNotification(
             context = this,
             habitId = habitId,
-            habitTitle = habitTitle,
+            habitTitle = resolvedTitle,
             habitSubtitle = habitSubtitle,
-            isInterval = isInterval,
+            isInterval = resolvedFrequency == FrequencyType.INTERVAL,
             isLockdown = isLockdown,
             isTestTrigger = isTestTrigger,
+            colorTone = resolvedTone.name,
+            frequencyType = resolvedFrequency.name,
         )
 
         ServiceCompat.startForeground(
@@ -124,17 +160,35 @@ class CadenceAlarmService : Service() {
         )
 
         if (intent?.action == ACTION_STOP_ALARM) {
-            stopAlarmAndSelf()
+            stopAlarmAndSelf(triggerNextFrozen = false)
             return START_NOT_STICKY
         }
 
         _isRunningFlow.value = true
+        activeSessionSnapshot = ActiveAlarmSnapshot(
+            habitId = habitId,
+            title = resolvedTitle,
+            subtitle = habitSubtitle,
+            colorTone = resolvedTone.name,
+            strictness = if (isLockdown) StrictnessTier.LOCKDOWN else StrictnessTier.ALARM,
+            frequencyType = resolvedFrequency.name,
+            isTestTrigger = isTestTrigger,
+        )
         currentIsLockdown = isLockdown
         currentLockdownHabitId = if (isLockdown) habitId else -1L
         currentLockdownTestTrigger = isTestTrigger
+        currentTitle = resolvedTitle
+        currentSubtitle = habitSubtitle
+        currentColorTone = resolvedTone
+        currentFrequency = resolvedFrequency
 
         acquireWakeLockSafely()
-        startAlarmAudioAndHaptics()
+        stopPlaybackAndHaptics()
+        if (modeConfig.playLoopingAudio || modeConfig.playRhythmicVibrationLoop) {
+            startAlarmAudioAndHaptics()
+        } else if (modeConfig.playSingleArrivalHaptic) {
+            fireSingleArrivalHapticAsync()
+        }
 
         if (isLockdown) {
             // Lockdown never auto-dismisses on a short timeout — keep active until completed or snoozed
@@ -144,7 +198,9 @@ class CadenceAlarmService : Service() {
             presentLockdownSurface(habitId, isTestTrigger)
             startLockdownWatchdog(habitId, isTestTrigger)
         } else {
-            scheduleSafetyTimeout()
+            if (modeConfig.autoSafetyTimeout) {
+                scheduleSafetyTimeout()
+            }
             unregisterUnlockReceiverSafely()
             stopLockdownUiAndWatchdog()
         }
@@ -154,6 +210,7 @@ class CadenceAlarmService : Service() {
 
     override fun onDestroy() {
         _isRunningFlow.value = false
+        activeSessionSnapshot = null
         stopLockdownUiAndWatchdog()
         unregisterUnlockReceiverSafely()
         stopPlaybackAndHaptics()
@@ -162,6 +219,37 @@ class CadenceAlarmService : Service() {
         releaseWakeLockSafely()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun fireSingleArrivalHapticAsync() {
+        playbackJob = serviceScope.launch {
+            val prefs = runCatching {
+                (applicationContext as? CadenceApplication)
+                    ?.container
+                    ?.userPreferencesRepository
+                    ?.userPreferencesFlow
+                    ?.first()
+            }.getOrNull()
+            if (prefs?.hapticsEnabled == false) return@launch
+            val vib = vibrator ?: return@launch
+            if (!vib.hasVibrator()) return@launch
+            runCatching {
+                val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                } else {
+                    VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    vib.vibrate(effect, attrs)
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(effect)
+                }
+            }
+        }
     }
 
     private fun startAlarmAudioAndHaptics() {
@@ -309,8 +397,9 @@ class CadenceAlarmService : Service() {
         runCatching { vibrator?.cancel() }
     }
 
-    private fun stopAlarmAndSelf() {
+    private fun stopAlarmAndSelf(triggerNextFrozen: Boolean = false) {
         _isRunningFlow.value = false
+        activeSessionSnapshot = null
         currentIsLockdown = false
         stopLockdownUiAndWatchdog()
         stopPlaybackAndHaptics()
@@ -318,6 +407,26 @@ class CadenceAlarmService : Service() {
         timeoutJob = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+        if (triggerNextFrozen) {
+            FrozenReminderResumer.scheduleNextFrozenIfQueued(applicationContext, delayMs = 3_000L)
+        }
+    }
+
+    private fun launchLockdownActivityFallback(habitId: Long, isTestTrigger: Boolean) {
+        runCatching {
+            startActivity(
+                LockdownActivity.createIntent(
+                    context = this,
+                    habitId = habitId,
+                    isTestTrigger = isTestTrigger,
+                    title = currentTitle,
+                    subtitle = currentSubtitle,
+                    colorTone = currentColorTone.name,
+                    strictness = StrictnessTier.LOCKDOWN.name,
+                    frequencyType = currentFrequency.name,
+                ),
+            )
+        }
     }
 
     private fun presentLockdownSurface(habitId: Long, isTestTrigger: Boolean) {
@@ -335,6 +444,10 @@ class CadenceAlarmService : Service() {
             manager.show(
                 habitId = habitId,
                 isTestTrigger = isTestTrigger,
+                fallbackTitle = currentTitle,
+                fallbackSubtitle = currentSubtitle,
+                fallbackColorTone = currentColorTone,
+                fallbackFrequency = currentFrequency,
                 onFocusLost = {
                     if (currentIsLockdown) {
                         serviceScope.launch {
@@ -347,18 +460,17 @@ class CadenceAlarmService : Service() {
                         }
                     }
                 },
-                onDismissFinished = { stopAlarmAndSelf() },
+                onAttachFailed = {
+                    if (currentIsLockdown) {
+                        launchLockdownActivityFallback(habitId, isTestTrigger)
+                    }
+                },
+                onDismissFinished = { userResolved ->
+                    stopAlarmAndSelf(triggerNextFrozen = userResolved)
+                },
             )
         } else if (isInteractive && isKeyguardLocked && !LockdownActivity.isForegroundActive) {
-            runCatching {
-                startActivity(
-                    LockdownActivity.createIntent(
-                        context = this,
-                        habitId = habitId,
-                        isTestTrigger = isTestTrigger,
-                    ),
-                )
-            }
+            launchLockdownActivityFallback(habitId, isTestTrigger)
         }
     }
 
@@ -382,26 +494,10 @@ class CadenceAlarmService : Service() {
                             manager.reinforceFrontLock()
                         }
                     } else if (isInteractive && isKeyguardLocked && !LockdownActivity.isForegroundActive) {
-                        runCatching {
-                            startActivity(
-                                LockdownActivity.createIntent(
-                                    context = this@CadenceAlarmService,
-                                    habitId = habitId,
-                                    isTestTrigger = isTestTrigger,
-                                ),
-                            )
-                        }
+                        launchLockdownActivityFallback(habitId, isTestTrigger)
                     }
                 } else if (isInteractive && !LockdownActivity.isForegroundActive) {
-                    runCatching {
-                        startActivity(
-                            LockdownActivity.createIntent(
-                                context = this@CadenceAlarmService,
-                                habitId = habitId,
-                                isTestTrigger = isTestTrigger,
-                            ),
-                        )
-                    }
+                    launchLockdownActivityFallback(habitId, isTestTrigger)
                 }
                 delay(LOCKDOWN_WATCHDOG_MS)
             }
@@ -585,7 +681,55 @@ class CadenceAlarmService : Service() {
         out.write((value ushr 8) and 0xFF)
     }
 
+    data class ActiveAlarmSnapshot(
+        val habitId: Long,
+        val title: String,
+        val subtitle: String,
+        val colorTone: String,
+        val strictness: StrictnessTier,
+        val frequencyType: String,
+        val isTestTrigger: Boolean,
+    )
+
+    data class AlarmServiceModeConfig(
+        val strictness: StrictnessTier,
+        val playLoopingAudio: Boolean,
+        val playRhythmicVibrationLoop: Boolean,
+        val playSingleArrivalHaptic: Boolean,
+        val includeNotificationActions: Boolean,
+        val autoSafetyTimeout: Boolean,
+    )
+
     companion object {
+        fun modeConfigFor(strictness: StrictnessTier): AlarmServiceModeConfig = when (strictness) {
+            StrictnessTier.LOCKDOWN -> AlarmServiceModeConfig(
+                strictness = StrictnessTier.LOCKDOWN,
+                playLoopingAudio = false,
+                playRhythmicVibrationLoop = false,
+                playSingleArrivalHaptic = true,
+                includeNotificationActions = false,
+                autoSafetyTimeout = false,
+            )
+
+            StrictnessTier.ALARM -> AlarmServiceModeConfig(
+                strictness = StrictnessTier.ALARM,
+                playLoopingAudio = true,
+                playRhythmicVibrationLoop = true,
+                playSingleArrivalHaptic = false,
+                includeNotificationActions = true,
+                autoSafetyTimeout = true,
+            )
+
+            StrictnessTier.GENTLE -> AlarmServiceModeConfig(
+                strictness = StrictnessTier.GENTLE,
+                playLoopingAudio = false,
+                playRhythmicVibrationLoop = false,
+                playSingleArrivalHaptic = true,
+                includeNotificationActions = true,
+                autoSafetyTimeout = true,
+            )
+        }
+
         const val ACTION_START_ALARM = "com.cadence.routine.action.START_ALARM"
         const val ACTION_STOP_ALARM = "com.cadence.routine.action.STOP_ALARM"
 
@@ -601,6 +745,11 @@ class CadenceAlarmService : Service() {
         private val _isRunningFlow = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunningFlow.asStateFlow()
 
+        @Volatile
+        private var activeSessionSnapshot: ActiveAlarmSnapshot? = null
+
+        fun currentActiveSnapshot(): ActiveAlarmSnapshot? = activeSessionSnapshot
+
         fun startIntent(
             context: Context,
             habit: HabitEntity,
@@ -610,7 +759,12 @@ class CadenceAlarmService : Service() {
             action = ACTION_START_ALARM
             putExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, habit.id)
             putExtra(EXTRA_HABIT_TITLE, habit.title)
+            putExtra(HabitAlarmScheduler.EXTRA_TITLE, habit.title)
             putExtra(EXTRA_HABIT_SUBTITLE, habit.subtitle.ifBlank { habit.scheduleSummary() })
+            putExtra(HabitAlarmScheduler.EXTRA_SUBTITLE, habit.subtitle.ifBlank { habit.scheduleSummary() })
+            putExtra(HabitAlarmScheduler.EXTRA_COLOR_TONE, habit.colorTone)
+            putExtra(HabitAlarmScheduler.EXTRA_STRICTNESS, if (isLockdown) StrictnessTier.LOCKDOWN.name else habit.strictness)
+            putExtra(HabitAlarmScheduler.EXTRA_FREQUENCY_TYPE, habit.frequencyType)
             putExtra(EXTRA_IS_INTERVAL, habit.resolvedFrequency() == FrequencyType.INTERVAL)
             putExtra(EXTRA_IS_LOCKDOWN, isLockdown)
             putExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, isTestTrigger)
@@ -620,6 +774,12 @@ class CadenceAlarmService : Service() {
             runCatching {
                 context.stopService(Intent(context, CadenceAlarmService::class.java))
             }
+        }
+
+        fun completeOrSnoozeAndStop(context: Context) {
+            val appContext = context.applicationContext
+            stop(appContext)
+            FrozenReminderResumer.scheduleNextFrozenIfQueued(appContext, delayMs = 3_000L)
         }
     }
 }

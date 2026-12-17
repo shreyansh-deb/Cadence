@@ -6,8 +6,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
@@ -40,8 +43,10 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -79,9 +84,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cadence.routine.BuildConfig
-import com.cadence.routine.core.alarm.FrozenReminderQueue
+import com.cadence.routine.core.alarm.ActiveQuietState
+import com.cadence.routine.core.alarm.QuietWindowEvaluator
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.FourLeafCloverShape
 import com.cadence.routine.core.designsystem.LocalCadenceColors
@@ -108,6 +113,8 @@ import com.cadence.routine.core.rewards.RewardsSummary
 import com.cadence.routine.core.update.GitHubReleaseInfo
 import com.cadence.routine.core.update.UpdateUiState
 import com.cadence.routine.data.local.HabitColorTone
+import com.cadence.routine.data.local.entity.QuietAfterWindowPolicy
+import com.cadence.routine.data.local.entity.QuietWindowEntity
 import com.cadence.routine.data.preferences.AccentPalette
 import com.cadence.routine.data.preferences.AppFont
 import com.cadence.routine.data.preferences.DockStyle
@@ -147,6 +154,7 @@ fun SettingsScreen(
     onChangeSoundVolume: (Float) -> Unit,
     onSelectSoundProfile: (SoundProfile) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleRespectRingerMode: (Boolean) -> Unit = {},
     onSelectPerformanceMode: (PerformanceMode) -> Unit,
     onToggleDisableAnimations: (Boolean) -> Unit,
     onToggleAutoUpdateNotifications: (Boolean) -> Unit = {},
@@ -154,6 +162,15 @@ fun SettingsScreen(
     onOpenUpdateSheet: () -> Unit = {},
     onSimulateUpdateSheet: () -> Unit = {},
     onTriggerUpdateNotification: () -> Unit = {},
+    frozenQueueCount: Int = 0,
+    quietWindows: List<QuietWindowEntity> = emptyList(),
+    activeQuietState: ActiveQuietState = ActiveQuietState(),
+    onToggleManualPauseQuick: () -> Unit = {},
+    onApplyManualPause: (untilEpochMs: Long, policy: QuietAfterWindowPolicy) -> Unit = { _, _ -> },
+    onResumeManualPauseNow: () -> Unit = {},
+    onToggleQuietWindow: (Long, Boolean) -> Unit = { _, _ -> },
+    onSaveQuietWindow: (QuietWindowEntity) -> Unit = {},
+    onDeleteQuietWindow: (Long) -> Unit = {},
     developerLabActions: DeveloperLabActions = DeveloperLabActions(),
     onReplayTutorial: () -> Unit,
     onResetPreferences: () -> Unit,
@@ -170,8 +187,9 @@ fun SettingsScreen(
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
     var showDeveloperLabSheet by remember { mutableStateOf(false) }
+    var showQuietWindowsSheet by remember { mutableStateOf(false) }
+    var showManualPauseSheet by remember { mutableStateOf(false) }
     var previewRestrictedGuideTarget by remember { mutableStateOf<RestrictedPermissionTarget?>(null) }
-    val frozenEntries by remember { FrozenReminderQueue.observe(context) }.collectAsStateWithLifecycle()
     var permissionSnapshot by remember {
         mutableStateOf(
             CadencePermissions.snapshot(
@@ -207,6 +225,8 @@ fun SettingsScreen(
         showPerformanceSheet,
         showPermissionsSheet,
         showDeveloperLabSheet,
+        showQuietWindowsSheet,
+        showManualPauseSheet,
         previewRestrictedGuideTarget,
     ) {
         onSheetVisibilityChanged(
@@ -214,6 +234,8 @@ fun SettingsScreen(
                 showPerformanceSheet ||
                 showPermissionsSheet ||
                 showDeveloperLabSheet ||
+                showQuietWindowsSheet ||
+                showManualPauseSheet ||
                 previewRestrictedGuideTarget != null,
         )
     }
@@ -356,6 +378,21 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                // 1-Tap Pause Quick Toggle (single tap flips Pause ON/OFF; long-press or timer icon opens ManualPauseSheet)
+                ManualPauseQuickToggleRow(
+                    manualPauseEnabled = preferences.manualPauseEnabled,
+                    manualPauseUntilEpochMs = preferences.manualPauseUntilEpochMs,
+                    manualPausePolicy = preferences.resolvedManualPausePolicy(),
+                    onToggleQuick = {
+                        soundEngine.playToggle(!preferences.manualPauseEnabled)
+                        onToggleManualPauseQuick()
+                    },
+                    onOpenPauseOptions = {
+                        soundEngine.playSoftTap()
+                        showManualPauseSheet = true
+                    },
+                )
             }
         }
 
@@ -431,6 +468,93 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "Open Look & Feel",
+                            tint = spec.onPill,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quiet Schedules Bento Card (Sleep, College & Custom Windows)
+        item(key = "quiet_schedules_card", contentType = "quiet_schedules") {
+            TonalBentoCard(
+                tone = HabitColorTone.ROYAL_BLUE,
+                cornerRadius = 26.dp,
+                watermarkShape = RoundedPentagonShape(),
+                onClick = {
+                    soundEngine.playSoftTap()
+                    showQuietWindowsSheet = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { spec ->
+                val enabledCount = quietWindows.count { it.isEnabled }
+                val summaryText = if (activeQuietState.isActive && !activeQuietState.isManual) {
+                    val endSuffix = if (activeQuietState.endsAtEpochMs > 0L) {
+                        " until ${QuietWindowEvaluator.formatEpochTime(activeQuietState.endsAtEpochMs)}"
+                    } else {
+                        ""
+                    }
+                    "${activeQuietState.label} active$endSuffix  •  ${activeQuietState.effectivePolicy.label}"
+                } else {
+                    "$enabledCount active of ${quietWindows.size} schedules  •  Tap to configure"
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = spec.subtleText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Sleep & College",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = spec.subtleText,
+                            )
+                        }
+                        Text(
+                            text = "Quiet Schedules",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = spec.onContainer,
+                        )
+                        Text(
+                            text = summaryText,
+                            style = cadenceTabularMetricStyle(
+                                fontFamily = fontFamily,
+                                sizeSp = 12.5f,
+                                fontScale = fontScale,
+                                weight = FontWeight.Medium,
+                            ),
+                            color = spec.subtleText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(spec.pillContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open Quiet Schedules",
                             tint = spec.onPill,
                         )
                     }
@@ -602,6 +726,40 @@ fun SettingsScreen(
                                 soundEngine.playHabitComplete()
                             },
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    HorizontalDivider(color = spec.onContainer.copy(alpha = 0.12f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Respect Silent & Vibrate",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = spec.onContainer,
+                            )
+                            Text(
+                                text = "Freeze reminders and mute audio until phone returns to Ringing",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = spec.subtleText,
+                            )
+                        }
+                        ExpressiveSwitch(
+                            checked = preferences.respectRingerMode,
+                            onCheckedChange = { enabled ->
+                                soundEngine.respectRingerMode = enabled
+                                onToggleRespectRingerMode(enabled)
+                                soundEngine.playToggle(enabled)
+                            },
                         )
                     }
                 }
@@ -1057,8 +1215,11 @@ fun SettingsScreen(
             autoUpdateNotificationsEnabled = preferences.autoUpdateNotificationsEnabled,
             skippedVersion = preferences.skippedVersion,
             lastNotifiedVersion = preferences.lastNotifiedVersion,
-            frozenQueueCount = frozenEntries.size,
+            frozenQueueCount = frozenQueueCount,
+            activeQuietState = activeQuietState,
             simulateMissingPermissions = preferences.simulateMissingPermissions,
+            respectRingerMode = preferences.respectRingerMode,
+            forceBypassFreeze = preferences.forceBypassFreeze,
             actions = developerLabActions.copy(
                 onPreviewRestrictedSettingsGuide = {
                     showDeveloperLabSheet = false
@@ -1066,6 +1227,30 @@ fun SettingsScreen(
                 },
             ),
             onDismiss = { showDeveloperLabSheet = false },
+        )
+    }
+
+    if (showManualPauseSheet) {
+        ManualPauseSheet(
+            manualPauseEnabled = preferences.manualPauseEnabled,
+            manualPauseUntilEpochMs = preferences.manualPauseUntilEpochMs,
+            currentPolicy = preferences.resolvedManualPausePolicy(),
+            soundEngine = soundEngine,
+            onApplyPause = onApplyManualPause,
+            onResumeNow = onResumeManualPauseNow,
+            onDismiss = { showManualPauseSheet = false },
+        )
+    }
+
+    if (showQuietWindowsSheet) {
+        QuietWindowsSheet(
+            windows = quietWindows,
+            activeQuietState = activeQuietState,
+            soundEngine = soundEngine,
+            onToggleWindow = onToggleQuietWindow,
+            onSaveWindow = onSaveQuietWindow,
+            onDeleteWindow = onDeleteQuietWindow,
+            onDismiss = { showQuietWindowsSheet = false },
         )
     }
 
@@ -1433,6 +1618,121 @@ private fun PerformanceModeSheet(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ManualPauseQuickToggleRow(
+    manualPauseEnabled: Boolean,
+    manualPauseUntilEpochMs: Long,
+    manualPausePolicy: QuietAfterWindowPolicy,
+    onToggleQuick: () -> Unit,
+    onOpenPauseOptions: () -> Unit,
+) {
+    val colors = LocalCadenceColors.current
+    val fontFamily = LocalCadenceFontFamily.current
+    val fontScale = LocalCadenceFontScale.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (manualPauseEnabled) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            colors.card
+        },
+        label = "pause_quick_bg",
+    )
+    val labelFg = if (manualPauseEnabled) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val statusFg = if (manualPauseEnabled) {
+        if (colors.isDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val statusText = when {
+        manualPauseEnabled && manualPauseUntilEpochMs > 0L ->
+            "Until ${QuietWindowEvaluator.formatEpochTime(manualPauseUntilEpochMs)}  •  ${manualPausePolicy.label}"
+        manualPauseEnabled ->
+            "Paused until turned off  •  ${manualPausePolicy.label}"
+        else ->
+            "Off  •  Tap to pause reminders, hold for timer"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .tactilePressScale(interactionSource = interactionSource)
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onToggleQuick,
+                onLongClick = onOpenPauseOptions,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 15.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsPaused,
+                contentDescription = "Pause reminders",
+                tint = statusFg,
+                modifier = Modifier.size(21.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = if (manualPauseEnabled) "Pause Active" else "Pause Reminders",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = labelFg,
+                )
+                Text(
+                    text = statusText,
+                    style = cadenceTabularMetricStyle(
+                        fontFamily = fontFamily,
+                        sizeSp = 11.5f,
+                        fontScale = fontScale,
+                        weight = FontWeight.Medium,
+                    ),
+                    color = statusFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (manualPauseEnabled) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.24f)
+                        } else {
+                            colors.nestedPill
+                        },
+                    )
+                    .clickable(onClick = onOpenPauseOptions),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = "Set pause timer",
+                    tint = labelFg,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

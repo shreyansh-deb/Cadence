@@ -218,7 +218,7 @@ fun AddEditShieldSheet(
                 }
             }
 
-            // Step 1: Name & Mode
+            // Rule name and shield mode
             TextField(
                 value = title,
                 onValueChange = {
@@ -619,7 +619,7 @@ fun AddEditShieldSheet(
                 }
             }
 
-            // Step 3: Apps to Shield selector
+            // Target apps selector
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = colors.sheetField,

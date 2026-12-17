@@ -81,11 +81,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cadence.routine.core.alarm.AlarmNotificationHelper
 import com.cadence.routine.core.alarm.CadenceAlarmService
-import com.cadence.routine.core.alarm.FrozenReminderQueue
+import com.cadence.routine.core.alarm.FrozenReminderResumer
+import com.cadence.routine.core.alarm.QuietWindowEndReceiver
+import com.cadence.routine.core.alarm.QuietWindowEvaluator
 import com.cadence.routine.core.alarm.ReminderFreezeWatcherService
+import com.cadence.routine.core.alarm.TestTriggerConstants
 import com.cadence.routine.core.permissions.CadencePermissions
 import com.cadence.routine.core.shield.FocusShieldService
 import com.cadence.routine.data.local.StrictnessTier
+import com.cadence.routine.data.local.entity.QuietAfterWindowPolicy
+import com.cadence.routine.data.local.entity.QuietWindowEntity
 import com.cadence.routine.feature.lockdown.LockdownActivity
 import com.cadence.routine.feature.settings.DeveloperLabActions
 import com.cadence.routine.core.designsystem.CadenceTheme
@@ -126,13 +131,16 @@ import com.cadence.routine.feature.routines.RoutinesScreen
 import com.cadence.routine.feature.settings.SettingsScreen
 import com.cadence.routine.feature.shields.ShieldBlockActivity
 import com.cadence.routine.feature.shields.ShieldsScreen
+import com.cadence.routine.feature.today.TodayCompletionController
 import com.cadence.routine.feature.today.TodayScreen
 import com.cadence.routine.feature.widget.HydrationGlanceWidget
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
@@ -307,6 +315,16 @@ private fun CadenceRootApp(
                     }
                 }
                 scope.launch { shieldController.reconcile() }
+                scope.launch {
+                    prefsRepo.clearExpiredManualPauseIfNeeded()
+                    val qState = QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
+                    if (!qState.isActive &&
+                        FrozenReminderResumer.isRingerNormal(appContext) &&
+                        cadenceRepo.getFrozenReminderCount() > 0
+                    ) {
+                        FrozenReminderResumer.resumeQueuedReminders(appContext)
+                    }
+                }
                 updateManager.recheckInstallPermissionAndAutoLaunch()
             }
         }
@@ -338,6 +356,53 @@ private fun CadenceRootApp(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val shields by cadenceRepo.observeShields()
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val frozenReminders by cadenceRepo.observeFrozenReminders()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val quietWindows by cadenceRepo.observeQuietWindows()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var quietClockEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(
+        quietWindows,
+        preferences.manualPauseEnabled,
+        preferences.manualPauseUntilEpochMs,
+        preferences.manualPausePolicy,
+    ) {
+        while (true) {
+            val nowMs = System.currentTimeMillis()
+            quietClockEpochMs = nowMs
+            prefsRepo.clearExpiredManualPauseIfNeeded(nowMs)
+            val evaluated = QuietWindowEvaluator.evaluate(
+                windows = quietWindows,
+                manualPauseEnabled = preferences.manualPauseEnabled,
+                manualPauseUntilEpochMs = preferences.manualPauseUntilEpochMs,
+                manualPausePolicy = preferences.manualPausePolicy,
+                nowEpochMs = nowMs,
+            )
+            val nextWakeMs = when {
+                evaluated.endsAtEpochMs > nowMs ->
+                    (evaluated.endsAtEpochMs - nowMs + 150L).coerceAtMost(30_000L)
+                else -> 30_000L
+            }
+            delay(nextWakeMs)
+        }
+    }
+
+    val activeQuietState = remember(
+        quietWindows,
+        preferences.manualPauseEnabled,
+        preferences.manualPauseUntilEpochMs,
+        preferences.manualPausePolicy,
+        quietClockEpochMs,
+    ) {
+        QuietWindowEvaluator.evaluate(
+            windows = quietWindows,
+            manualPauseEnabled = preferences.manualPauseEnabled,
+            manualPauseUntilEpochMs = preferences.manualPauseUntilEpochMs,
+            manualPausePolicy = preferences.manualPausePolicy,
+            nowEpochMs = quietClockEpochMs,
+        )
+    }
     val todayLogs by remember(currentDate) {
         container.database.cadenceDao().observeLogsForDate(currentDate.toString())
     }.collectAsStateWithLifecycle(initialValue = emptyList<HabitLogEntity>())
@@ -689,6 +754,21 @@ private fun CadenceRootApp(
                                     },
                                     soundEngine = soundEngine,
                                     rewardsSummary = rewardsSummary,
+                                    activeQuietState = activeQuietState,
+                                    heldRemindersCount = frozenReminders.size,
+                                    onResumeManualPause = {
+                                        scope.launch {
+                                            QuietWindowEvaluator.setManualPauseState(
+                                                context = appContext,
+                                                enabled = false,
+                                                policy = preferences.resolvedManualPausePolicy(),
+                                            )
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Reminders resumed",
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        }
+                                    },
                                     onOpenRewards = { showRewardsSheet = true },
                                     listState = todayListState,
                                     onCycleTheme = {
@@ -699,6 +779,10 @@ private fun CadenceRootApp(
                                             AlarmNotificationHelper.cancelNotification(appContext, habit.id)
                                             CadenceAlarmService.stop(appContext)
                                             val (prevCount, newCount) = cadenceRepo.incrementIntervalHabit(habit, date = currentDate)
+                                            if (newCount >= habit.targetCount.coerceAtLeast(1)) {
+                                                cadenceRepo.removeFrozenReminder(habit.id)
+                                                FrozenReminderResumer.stopWatcherIfQueueEmpty(appContext)
+                                            }
                                             alarmScheduler.scheduleHabit(habit)
                                             HydrationGlanceWidget.refreshAll(appContext)
                                             if (preferences.hydrationSpotlightVisible) {
@@ -813,15 +897,24 @@ private fun CadenceRootApp(
                                             }
                                         }
                                     },
-                                    onToggleHabit = { habitWithLog ->
+                                    onSetHabitCompleted = { habitWithLog, targetCompleted ->
                                         scope.launch {
-                                            AlarmNotificationHelper.cancelNotification(appContext, habitWithLog.habit.id)
-                                            CadenceAlarmService.stop(appContext)
-                                            val nowCompleted = cadenceRepo.toggleHabitCompletion(habitWithLog.habit, date = currentDate)
-                                            if (nowCompleted) {
-                                                alarmScheduler.cancelPendingSnooze(habitWithLog.habit.id)
-                                            }
-                                            alarmScheduler.scheduleHabit(habitWithLog.habit)
+                                            val nowCompleted = TodayCompletionController.setHabitCompleted(
+                                                habit = habitWithLog.habit,
+                                                completed = targetCompleted,
+                                                date = currentDate,
+                                                cadenceRepository = cadenceRepo,
+                                                habitAlarmScheduler = alarmScheduler,
+                                                cancelNotification = { id ->
+                                                    AlarmNotificationHelper.cancelNotification(appContext, id)
+                                                },
+                                                stopAlarmService = {
+                                                    CadenceAlarmService.stop(appContext)
+                                                },
+                                                stopWatcherIfEmpty = {
+                                                    FrozenReminderResumer.stopWatcherIfQueueEmpty(appContext)
+                                                },
+                                            )
                                             if (highlightedHabitId == habitWithLog.habit.id) {
                                                 highlightedHabitId = null
                                             }
@@ -844,13 +937,13 @@ private fun CadenceRootApp(
                                                         icon = Icons.Rounded.Check,
                                                         onAction = {
                                                             scope.launch {
-                                                                cadenceRepo.setHabitLogState(
-                                                                    habitId = habitWithLog.habit.id,
-                                                                    completedCount = habitWithLog.completedCount,
-                                                                    isCompleted = habitWithLog.isCompleted,
+                                                                TodayCompletionController.setHabitCompleted(
+                                                                    habit = habitWithLog.habit,
+                                                                    completed = false,
                                                                     date = currentDate,
+                                                                    cadenceRepository = cadenceRepo,
+                                                                    habitAlarmScheduler = alarmScheduler,
                                                                 )
-                                                                alarmScheduler.scheduleHabit(habitWithLog.habit)
                                                                 soundEngine.playUndoOrDelete()
                                                             }
                                                         },
@@ -1074,6 +1167,101 @@ private fun CadenceRootApp(
                                     onToggleHaptics = { enabled ->
                                         scope.launch { prefsRepo.setHapticsEnabled(enabled) }
                                     },
+                                    onToggleRespectRingerMode = { enabled ->
+                                        scope.launch {
+                                            prefsRepo.setRespectRingerMode(enabled)
+                                            if (!enabled && cadenceRepo.getFrozenReminderCount() > 0) {
+                                                FrozenReminderResumer.resumeQueuedReminders(appContext, bypassRingerCheck = true)
+                                            }
+                                        }
+                                    },
+                                    frozenQueueCount = frozenReminders.size,
+                                    quietWindows = quietWindows,
+                                    activeQuietState = activeQuietState,
+                                    onToggleManualPauseQuick = {
+                                        scope.launch {
+                                            val nextEnabled = !preferences.manualPauseEnabled
+                                            val policy = preferences.resolvedManualPausePolicy()
+                                            QuietWindowEvaluator.setManualPauseState(
+                                                context = appContext,
+                                                enabled = nextEnabled,
+                                                untilEpochMs = 0L,
+                                                policy = policy,
+                                            )
+                                            snackbarData = CadenceSnackbarData(
+                                                message = if (nextEnabled) {
+                                                    "Reminders paused (${policy.label})"
+                                                } else {
+                                                    "Reminders resumed"
+                                                },
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        }
+                                    },
+                                    onApplyManualPause = { untilMs, policy ->
+                                        scope.launch {
+                                            QuietWindowEvaluator.setManualPauseState(
+                                                context = appContext,
+                                                enabled = true,
+                                                untilEpochMs = untilMs,
+                                                policy = policy,
+                                            )
+                                            val untilDesc = if (untilMs > 0L) {
+                                                "until ${QuietWindowEvaluator.formatEpochTime(untilMs)}"
+                                            } else {
+                                                "until turned off"
+                                            }
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Paused $untilDesc (${policy.label})",
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        }
+                                    },
+                                    onResumeManualPauseNow = {
+                                        scope.launch {
+                                            QuietWindowEvaluator.setManualPauseState(
+                                                context = appContext,
+                                                enabled = false,
+                                                policy = preferences.resolvedManualPausePolicy(),
+                                            )
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Reminders resumed",
+                                                icon = Icons.Rounded.NotificationsActive,
+                                            )
+                                        }
+                                    },
+                                    onToggleQuietWindow = { windowId, enabled ->
+                                        scope.launch {
+                                            cadenceRepo.setQuietWindowEnabled(windowId, enabled)
+                                            val nextState = QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
+                                            if (!enabled && !nextState.isActive && cadenceRepo.getFrozenReminderCount() > 0) {
+                                                FrozenReminderResumer.resumeQueuedReminders(appContext)
+                                            }
+                                        }
+                                    },
+                                    onSaveQuietWindow = { window ->
+                                        scope.launch {
+                                            cadenceRepo.saveQuietWindow(window)
+                                            QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Saved ${window.name} schedule",
+                                                icon = Icons.Rounded.Check,
+                                            )
+                                        }
+                                    },
+                                    onDeleteQuietWindow = { windowId ->
+                                        scope.launch {
+                                            cadenceRepo.deleteQuietWindow(windowId)
+                                            val nextState = QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
+                                            if (!nextState.isActive && cadenceRepo.getFrozenReminderCount() > 0) {
+                                                FrozenReminderResumer.resumeQueuedReminders(appContext)
+                                            }
+                                            snackbarData = CadenceSnackbarData(
+                                                message = "Removed schedule",
+                                                icon = Icons.Rounded.DeleteOutline,
+                                            )
+                                        }
+                                    },
                                     onSelectPerformanceMode = { mode ->
                                         scope.launch { prefsRepo.setPerformanceMode(mode) }
                                     },
@@ -1118,93 +1306,164 @@ private fun CadenceRootApp(
                                     developerLabActions = DeveloperLabActions(
                                         onTriggerLockdownNow = {
                                             scope.launch {
-                                                val habit = cadenceRepo.ensureTestHabit()
-                                                val started = runCatching {
-                                                    ContextCompat.startForegroundService(
-                                                        appContext,
-                                                        CadenceAlarmService.startIntent(
-                                                            context = appContext,
-                                                            habit = habit,
-                                                            isLockdown = true,
-                                                            isTestTrigger = true,
-                                                        ),
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.LOCKDOWN)
+                                                val shouldFreeze = preferences.respectRingerMode &&
+                                                    FrozenReminderResumer.isDeviceSilenced(appContext) &&
+                                                    !preferences.forceBypassFreeze
+                                                if (shouldFreeze) {
+                                                    val count = ReminderFreezeWatcherService.enqueueAndWatch(
+                                                        context = appContext,
+                                                        habit = habit,
+                                                        strictness = StrictnessTier.LOCKDOWN,
+                                                        isTestTrigger = true,
                                                     )
-                                                }.isSuccess
-                                                if (!started || !CadencePermissions.hasOverlayPermission(appContext)) {
-                                                    runCatching {
-                                                        context.startActivity(
-                                                            LockdownActivity.createIntent(
-                                                                context = context,
-                                                                habitId = habit.id,
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Lockdown frozen while muted ($count queued) — switch to Ringing or enable Force Bypass Freeze",
+                                                        icon = Icons.Rounded.Lock,
+                                                    )
+                                                } else {
+                                                    val started = runCatching {
+                                                        ContextCompat.startForegroundService(
+                                                            appContext,
+                                                            CadenceAlarmService.startIntent(
+                                                                context = appContext,
+                                                                habit = habit,
+                                                                isLockdown = true,
                                                                 isTestTrigger = true,
                                                             ),
                                                         )
+                                                    }.isSuccess
+                                                    if (!started || !CadencePermissions.hasOverlayPermission(appContext)) {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                LockdownActivity.createIntent(
+                                                                    context = context,
+                                                                    habitId = TestTriggerConstants.TEST_HABIT_ID,
+                                                                    isTestTrigger = true,
+                                                                    title = habit.title,
+                                                                    subtitle = habit.subtitle,
+                                                                    colorTone = habit.colorTone,
+                                                                    strictness = StrictnessTier.LOCKDOWN.name,
+                                                                    frequencyType = habit.frequencyType,
+                                                                ),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         },
                                         onTriggerLockdownDelayed = {
                                             scope.launch {
-                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.LOCKDOWN)
                                                 alarmScheduler.scheduleTestTrigger(
-                                                    habitId = habit.id,
+                                                    habitId = TestTriggerConstants.TEST_HABIT_ID,
                                                     delaySeconds = 3,
                                                     overrideStrictness = StrictnessTier.LOCKDOWN,
+                                                    fallbackHabit = habit,
                                                 )
+                                                val willFreeze = preferences.respectRingerMode &&
+                                                    FrozenReminderResumer.isDeviceSilenced(appContext) &&
+                                                    !preferences.forceBypassFreeze
                                                 snackbarData = CadenceSnackbarData(
-                                                    message = "Lockdown triggers in 3s — try switching apps",
+                                                    message = if (willFreeze) {
+                                                        "Lockdown fires in 3s and will freeze (phone muted)"
+                                                    } else {
+                                                        "Lockdown triggers in 3s — try switching apps"
+                                                    },
                                                     icon = Icons.Rounded.Timer,
                                                 )
                                             }
                                         },
                                         onTriggerAlarmNow = {
                                             scope.launch {
-                                                val habit = cadenceRepo.ensureTestHabit()
-                                                val started = runCatching {
-                                                    ContextCompat.startForegroundService(
-                                                        appContext,
-                                                        CadenceAlarmService.startIntent(
-                                                            context = appContext,
-                                                            habit = habit,
-                                                            isLockdown = false,
-                                                            isTestTrigger = true,
-                                                        ),
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.ALARM)
+                                                val shouldFreeze = preferences.respectRingerMode &&
+                                                    FrozenReminderResumer.isDeviceSilenced(appContext) &&
+                                                    !preferences.forceBypassFreeze
+                                                if (shouldFreeze) {
+                                                    val count = ReminderFreezeWatcherService.enqueueAndWatch(
+                                                        context = appContext,
+                                                        habit = habit,
+                                                        strictness = StrictnessTier.ALARM,
+                                                        isTestTrigger = true,
                                                     )
-                                                }.isSuccess
-                                                snackbarData = CadenceSnackbarData(
-                                                    message = if (started) {
-                                                        "Alarm started — use notification Done or Snooze"
-                                                    } else {
-                                                        "Grant Notifications & Alarm access to run Alarm test"
-                                                    },
-                                                    icon = Icons.Rounded.Alarm,
-                                                )
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Alarm frozen while muted ($count queued) — switch to Ringing to auto-resume",
+                                                        icon = Icons.Rounded.Alarm,
+                                                    )
+                                                } else {
+                                                    val started = runCatching {
+                                                        ContextCompat.startForegroundService(
+                                                            appContext,
+                                                            CadenceAlarmService.startIntent(
+                                                                context = appContext,
+                                                                habit = habit,
+                                                                isLockdown = false,
+                                                                isTestTrigger = true,
+                                                            ),
+                                                        )
+                                                    }.isSuccess
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = if (started) {
+                                                            "Alarm started — use notification Done or Snooze"
+                                                        } else {
+                                                            "Grant Notifications & Alarm access to run Alarm test"
+                                                        },
+                                                        icon = Icons.Rounded.Alarm,
+                                                    )
+                                                }
                                             }
                                         },
                                         onTriggerAlarmDelayed = {
                                             scope.launch {
-                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.ALARM)
                                                 alarmScheduler.scheduleTestTrigger(
-                                                    habitId = habit.id,
+                                                    habitId = TestTriggerConstants.TEST_HABIT_ID,
                                                     delaySeconds = 3,
                                                     overrideStrictness = StrictnessTier.ALARM,
+                                                    fallbackHabit = habit,
                                                 )
+                                                val willFreeze = preferences.respectRingerMode &&
+                                                    FrozenReminderResumer.isDeviceSilenced(appContext) &&
+                                                    !preferences.forceBypassFreeze
                                                 snackbarData = CadenceSnackbarData(
-                                                    message = "Alarm scheduled to fire in 3s",
+                                                    message = if (willFreeze) {
+                                                        "Alarm fires in 3s and will freeze (phone muted)"
+                                                    } else {
+                                                        "Alarm scheduled to fire in 3s"
+                                                    },
                                                     icon = Icons.Rounded.Timer,
                                                 )
                                             }
                                         },
                                         onTriggerGentleNow = {
                                             scope.launch {
-                                                if (!CadencePermissions.hasNotificationPermission(appContext)) {
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.GENTLE)
+                                                val shouldFreeze = preferences.respectRingerMode &&
+                                                    FrozenReminderResumer.isDeviceSilenced(appContext) &&
+                                                    !preferences.forceBypassFreeze
+                                                if (shouldFreeze) {
+                                                    val count = ReminderFreezeWatcherService.enqueueAndWatch(
+                                                        context = appContext,
+                                                        habit = habit,
+                                                        strictness = StrictnessTier.GENTLE,
+                                                        isTestTrigger = true,
+                                                    )
+                                                    snackbarData = CadenceSnackbarData(
+                                                        message = "Gentle reminder frozen while muted ($count queued) — switch to Ringing",
+                                                        icon = Icons.Rounded.NotificationsNone,
+                                                    )
+                                                } else if (!CadencePermissions.hasNotificationPermission(appContext)) {
                                                     snackbarData = CadenceSnackbarData(
                                                         message = "Grant Notifications permission to post alerts",
                                                         icon = Icons.Rounded.NotificationsNone,
                                                     )
                                                 } else {
-                                                    val habit = cadenceRepo.ensureTestHabit()
-                                                    AlarmNotificationHelper.showGentleNotification(appContext, habit)
+                                                    AlarmNotificationHelper.showGentleNotification(
+                                                        context = appContext,
+                                                        habit = habit,
+                                                        isTestTrigger = true,
+                                                    )
                                                     snackbarData = CadenceSnackbarData(
                                                         message = "Gentle notification posted for ${habit.title}",
                                                         icon = Icons.Rounded.NotificationsNone,
@@ -1283,32 +1542,105 @@ private fun CadenceRootApp(
                                         },
                                         onQueueFrozenReminder = {
                                             scope.launch {
-                                                val habit = cadenceRepo.ensureTestHabit()
+                                                val habit = TestTriggerConstants.syntheticHabit(StrictnessTier.GENTLE)
                                                 val count = ReminderFreezeWatcherService.enqueueAndWatch(
                                                     context = appContext,
                                                     habit = habit,
+                                                    strictness = StrictnessTier.GENTLE,
+                                                    isTestTrigger = true,
                                                 )
-                                                val silenced = FrozenReminderQueue.isDeviceSilenced(appContext)
+                                                val silenced = FrozenReminderResumer.isDeviceSilenced(appContext)
                                                 snackbarData = CadenceSnackbarData(
                                                     message = if (silenced) {
-                                                        "Queued ($count) while silenced — switch to Ringing to auto-resume"
+                                                        "Queued ($count) while muted — switch to Ringing to auto-resume"
                                                     } else {
-                                                        "Queued ($count) — toggle Silent/Vibrate then Ringing, or tap Force Resume"
+                                                        "Queued ($count) — flip Silent/Vibrate then Ringing, or tap Force Resume"
                                                     },
                                                     icon = Icons.Rounded.NotificationsActive,
                                                 )
                                             }
                                         },
                                         onForceResumeFrozenQueue = {
-                                            val resumedCount = ReminderFreezeWatcherService.forceResumeNow(appContext)
-                                            snackbarData = CadenceSnackbarData(
-                                                message = if (resumedCount > 0) {
-                                                    "Resumed $resumedCount frozen reminder(s)"
-                                                } else {
-                                                    "Frozen queue is already empty"
-                                                },
-                                                icon = Icons.Rounded.NotificationsActive,
-                                            )
+                                            scope.launch {
+                                                val resumedCount = ReminderFreezeWatcherService.forceResumeNow(appContext)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = if (resumedCount > 0) {
+                                                        "Resumed $resumedCount frozen reminder(s)"
+                                                    } else {
+                                                        "Frozen queue is already empty"
+                                                    },
+                                                    icon = Icons.Rounded.NotificationsActive,
+                                                )
+                                            }
+                                        },
+                                        onTestDropWindow = {
+                                            scope.launch {
+                                                if (preferences.forceBypassFreeze) {
+                                                    prefsRepo.setForceBypassFreeze(false)
+                                                }
+                                                cadenceRepo.deleteTestQuietWindows()
+                                                val zdt = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(ZoneId.systemDefault())
+                                                val durationMin = if (zdt.second >= 45) 2 else 1
+                                                val startMin = zdt.hour * 60 + zdt.minute
+                                                val endEpochMs = zdt.withSecond(0).withNano(0).plusMinutes(durationMin.toLong()).toInstant().toEpochMilli()
+                                                cadenceRepo.saveQuietWindow(
+                                                    QuietWindowEntity(
+                                                        name = "${QuietWindowEntity.TEST_WINDOW_PREFIX}Drop Window",
+                                                        iconKey = QuietWindowEntity.ICON_NOTIFICATIONS_PAUSED,
+                                                        startMinuteOfDay = startMin,
+                                                        endMinuteOfDay = (startMin + durationMin) % (24 * 60),
+                                                        daysOfWeekMask = 127,
+                                                        afterWindowPolicy = QuietAfterWindowPolicy.DROP.name,
+                                                        isEnabled = true,
+                                                    ),
+                                                )
+                                                QuietWindowEndReceiver.scheduleEndBoundary(appContext, endEpochMs)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Drop window active until ${QuietWindowEvaluator.formatEpochTime(endEpochMs)} — fire Lockdown (3s) to test",
+                                                    icon = Icons.Rounded.Timer,
+                                                )
+                                            }
+                                        },
+                                        onTestHoldWindow = {
+                                            scope.launch {
+                                                if (preferences.forceBypassFreeze) {
+                                                    prefsRepo.setForceBypassFreeze(false)
+                                                }
+                                                cadenceRepo.deleteTestQuietWindows()
+                                                val zdt = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(ZoneId.systemDefault())
+                                                val durationMin = if (zdt.second >= 45) 2 else 1
+                                                val startMin = zdt.hour * 60 + zdt.minute
+                                                val endEpochMs = zdt.withSecond(0).withNano(0).plusMinutes(durationMin.toLong()).toInstant().toEpochMilli()
+                                                cadenceRepo.saveQuietWindow(
+                                                    QuietWindowEntity(
+                                                        name = "${QuietWindowEntity.TEST_WINDOW_PREFIX}Hold Window",
+                                                        iconKey = QuietWindowEntity.ICON_SCHOOL,
+                                                        startMinuteOfDay = startMin,
+                                                        endMinuteOfDay = (startMin + durationMin) % (24 * 60),
+                                                        daysOfWeekMask = 127,
+                                                        afterWindowPolicy = QuietAfterWindowPolicy.HOLD_AND_RESUME.name,
+                                                        isEnabled = true,
+                                                    ),
+                                                )
+                                                QuietWindowEndReceiver.scheduleEndBoundary(appContext, endEpochMs)
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Hold window active until ${QuietWindowEvaluator.formatEpochTime(endEpochMs)} — held tests auto-resume then",
+                                                    icon = Icons.Rounded.Timer,
+                                                )
+                                            }
+                                        },
+                                        onClearTestWindows = {
+                                            scope.launch {
+                                                cadenceRepo.deleteTestQuietWindows()
+                                                val nextState = QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
+                                                if (!nextState.isActive && cadenceRepo.getFrozenReminderCount() > 0) {
+                                                    FrozenReminderResumer.resumeQueuedReminders(appContext)
+                                                }
+                                                snackbarData = CadenceSnackbarData(
+                                                    message = "Sandbox test windows cleared",
+                                                    icon = Icons.Rounded.DeleteOutline,
+                                                )
+                                            }
                                         },
                                         onPopRandomEasterEgg = {
                                             scope.launch {
@@ -1411,6 +1743,11 @@ private fun CadenceRootApp(
                                                 prefsRepo.setSimulateMissingPermissions(enabled)
                                             }
                                         },
+                                        onToggleForceBypassFreeze = { enabled ->
+                                            scope.launch {
+                                                prefsRepo.setForceBypassFreeze(enabled)
+                                            }
+                                        },
                                         onReplayOnboarding = {
                                             snackbarData = null
                                             scope.launch { prefsRepo.setOnboardingCompleted(false) }
@@ -1440,7 +1777,7 @@ private fun CadenceRootApp(
                                                 allHabits.forEach { alarmScheduler.cancelHabit(it.id) }
                                                 runCatching { appContext.stopService(Intent(appContext, CadenceAlarmService::class.java)) }
                                                 FocusShieldService.stop(appContext)
-                                                ReminderFreezeWatcherService.stopWatcher(appContext)
+                                                ReminderFreezeWatcherService.stopWatcherAndClear(appContext)
                                                 cadenceRepo.clearAllDatabaseData()
                                                 prefsRepo.clearAllForFreshInstall()
                                                 HydrationGlanceWidget.refreshAll(appContext)
@@ -1599,7 +1936,11 @@ private fun CadenceRootApp(
                     if (persisted.isActive) {
                         alarmScheduler.scheduleHabit(persisted)
                     }
-                    alarmScheduler.scheduleTestTrigger(savedId, delaySeconds = 5)
+                    alarmScheduler.scheduleTestTrigger(
+                        habitId = savedId,
+                        delaySeconds = 5,
+                        fallbackHabit = persisted,
+                    )
                     showHabitSheet = false
                     editingHabit = null
                     val tierLabel = persisted.resolvedStrictness().label

@@ -2,6 +2,7 @@ package com.cadence.routine.di
 
 import android.content.Context
 import com.cadence.routine.core.alarm.HabitAlarmScheduler
+import com.cadence.routine.core.alarm.QuietWindowEndReceiver
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.haptics.HapticsEngine
 import com.cadence.routine.core.shield.InstalledAppsRepository
@@ -36,6 +37,8 @@ class AppContainer(context: Context) {
     val cadenceRepository: CadenceRepository = CadenceRepository(
         dao = database.cadenceDao(),
         shieldDao = database.shieldRuleDao(),
+        frozenDao = database.frozenReminderDao(),
+        quietWindowDao = database.quietWindowDao(),
     )
 
     val habitAlarmScheduler: HabitAlarmScheduler =
@@ -69,13 +72,16 @@ class AppContainer(context: Context) {
                     old.soundVolume == new.soundVolume &&
                     old.soundProfile == new.soundProfile &&
                     old.hapticsEnabled == new.hapticsEnabled &&
+                    old.respectRingerMode == new.respectRingerMode &&
                     old.autoUpdateNotificationsEnabled == new.autoUpdateNotificationsEnabled
             }
             .onEach { prefs ->
                 soundEngine.soundEnabled = prefs.soundEnabled
                 soundEngine.soundVolume = prefs.soundVolume
                 soundEngine.soundProfile = prefs.soundProfile
+                soundEngine.respectRingerMode = prefs.respectRingerMode
                 hapticsEngine.hapticsEnabled = prefs.hapticsEnabled
+                hapticsEngine.respectRingerMode = prefs.respectRingerMode
                 UpdateCheckWorker.scheduleOrCancel(
                     context = appContext,
                     enabled = prefs.autoUpdateNotificationsEnabled,
@@ -85,6 +91,7 @@ class AppContainer(context: Context) {
 
         scope.launch {
             habitAlarmScheduler.rescheduleAllActiveHabits()
+            QuietWindowEndReceiver.reconcileEndBoundarySchedule(appContext)
             shieldServiceController.reconcile()
         }
     }

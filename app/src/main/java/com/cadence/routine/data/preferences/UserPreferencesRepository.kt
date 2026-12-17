@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cadence.routine.data.local.entity.QuietAfterWindowPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -85,6 +86,7 @@ data class UserPreferences(
     val soundVolume: Float = 0.70f,
     val soundProfile: SoundProfile = SoundProfile.DROPLET,
     val hapticsEnabled: Boolean = true,
+    val respectRingerMode: Boolean = true,
     val performanceMode: PerformanceMode = PerformanceMode.AUTO,
     val disableAnimations: Boolean = false,
     val onboardingCompleted: Boolean = false,
@@ -101,7 +103,15 @@ data class UserPreferences(
     val skippedVersion: String = "",
     val lastUpdateCheckEpochMs: Long = 0L,
     val simulateMissingPermissions: Boolean = false,
-)
+    val forceBypassFreeze: Boolean = false,
+    val manualPauseEnabled: Boolean = false,
+    val manualPauseUntilEpochMs: Long = 0L,
+    val manualPausePolicy: String = QuietAfterWindowPolicy.DROP.name,
+) {
+    fun resolvedManualPausePolicy(): QuietAfterWindowPolicy =
+        runCatching { QuietAfterWindowPolicy.valueOf(manualPausePolicy) }
+            .getOrDefault(QuietAfterWindowPolicy.DROP)
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -118,6 +128,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SOUND_VOLUME = floatPreferencesKey("sound_volume")
         val SOUND_PROFILE = stringPreferencesKey("sound_profile")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val RESPECT_RINGER_MODE = booleanPreferencesKey("respect_ringer_mode")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
         val DISABLE_ANIMATIONS = booleanPreferencesKey("disable_animations")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -134,6 +145,10 @@ class UserPreferencesRepository(private val context: Context) {
         val SKIPPED_VERSION = stringPreferencesKey("skipped_version")
         val LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
         val SIMULATE_MISSING_PERMISSIONS = booleanPreferencesKey("simulate_missing_permissions")
+        val FORCE_BYPASS_FREEZE = booleanPreferencesKey("force_bypass_freeze")
+        val MANUAL_PAUSE_ENABLED = booleanPreferencesKey("manual_pause_enabled")
+        val MANUAL_PAUSE_UNTIL_EPOCH_MS = longPreferencesKey("manual_pause_until_epoch_ms")
+        val MANUAL_PAUSE_POLICY = stringPreferencesKey("manual_pause_policy")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.cadenceDataStore.data
@@ -307,6 +322,57 @@ class UserPreferencesRepository(private val context: Context) {
         context.cadenceDataStore.edit { it[Keys.SIMULATE_MISSING_PERMISSIONS] = enabled }
     }
 
+    suspend fun setRespectRingerMode(enabled: Boolean) {
+        context.cadenceDataStore.edit { it[Keys.RESPECT_RINGER_MODE] = enabled }
+    }
+
+    suspend fun setForceBypassFreeze(enabled: Boolean) {
+        context.cadenceDataStore.edit { it[Keys.FORCE_BYPASS_FREEZE] = enabled }
+    }
+
+    suspend fun setManualPause(
+        enabled: Boolean,
+        untilEpochMs: Long = 0L,
+        policy: String? = null,
+    ) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.MANUAL_PAUSE_ENABLED] = enabled
+            prefs[Keys.MANUAL_PAUSE_UNTIL_EPOCH_MS] = if (enabled) untilEpochMs.coerceAtLeast(0L) else 0L
+            if (policy != null) {
+                prefs[Keys.MANUAL_PAUSE_POLICY] = parseManualPolicy(policy).name
+            }
+        }
+    }
+
+    suspend fun setManualPausePolicy(policy: String) {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.MANUAL_PAUSE_POLICY] = parseManualPolicy(policy).name
+        }
+    }
+
+    suspend fun clearManualPause() {
+        context.cadenceDataStore.edit { prefs ->
+            prefs[Keys.MANUAL_PAUSE_ENABLED] = false
+            prefs[Keys.MANUAL_PAUSE_UNTIL_EPOCH_MS] = 0L
+        }
+    }
+
+    suspend fun clearExpiredManualPauseIfNeeded(
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        var cleared = false
+        context.cadenceDataStore.edit { prefs ->
+            val enabled = prefs[Keys.MANUAL_PAUSE_ENABLED] ?: false
+            val until = prefs[Keys.MANUAL_PAUSE_UNTIL_EPOCH_MS] ?: 0L
+            if (enabled && until > 0L && nowEpochMs >= until) {
+                prefs[Keys.MANUAL_PAUSE_ENABLED] = false
+                prefs[Keys.MANUAL_PAUSE_UNTIL_EPOCH_MS] = 0L
+                cleared = true
+            }
+        }
+        return cleared
+    }
+
     suspend fun completeOnboarding(showHydrationSpotlight: Boolean) {
         context.cadenceDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = true
@@ -348,6 +414,7 @@ class UserPreferencesRepository(private val context: Context) {
             soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.70f).coerceIn(0f, 1f),
             soundProfile = parseEnum(prefs[Keys.SOUND_PROFILE], SoundProfile.DROPLET),
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            respectRingerMode = prefs[Keys.RESPECT_RINGER_MODE] ?: true,
             performanceMode = parseEnum(prefs[Keys.PERFORMANCE_MODE], PerformanceMode.AUTO),
             disableAnimations = prefs[Keys.DISABLE_ANIMATIONS] ?: false,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
@@ -364,8 +431,20 @@ class UserPreferencesRepository(private val context: Context) {
             skippedVersion = prefs[Keys.SKIPPED_VERSION].orEmpty(),
             lastUpdateCheckEpochMs = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L,
             simulateMissingPermissions = prefs[Keys.SIMULATE_MISSING_PERMISSIONS] ?: false,
+            forceBypassFreeze = prefs[Keys.FORCE_BYPASS_FREEZE] ?: false,
+            manualPauseEnabled = prefs[Keys.MANUAL_PAUSE_ENABLED] ?: false,
+            manualPauseUntilEpochMs = (prefs[Keys.MANUAL_PAUSE_UNTIL_EPOCH_MS] ?: 0L).coerceAtLeast(0L),
+            manualPausePolicy = parseManualPolicy(prefs[Keys.MANUAL_PAUSE_POLICY]).name,
         )
     }
+
+    private fun parseManualPolicy(raw: String?): QuietAfterWindowPolicy =
+        if (raw == null) {
+            QuietAfterWindowPolicy.DROP
+        } else {
+            runCatching { QuietAfterWindowPolicy.valueOf(raw) }
+                .getOrDefault(QuietAfterWindowPolicy.DROP)
+        }
 
     private fun parseGlassStyle(raw: String?): GlassStyle = Companion.parseGlassStyle(raw)
 

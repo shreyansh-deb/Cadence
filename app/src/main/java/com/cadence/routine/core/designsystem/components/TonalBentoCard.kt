@@ -47,7 +47,7 @@ fun habitIconFor(key: HabitIconKey): ImageVector = when (key) {
 }
 
 /**
- * Borderless Orion-style tonal Bento card with subtle 8% organic watermark
+ * Borderless tonal Bento card with subtle 8% organic watermark
  * bleeding softly off the bottom-right corner.
  */
 @Composable

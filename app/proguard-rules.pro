@@ -24,6 +24,10 @@
 -keep public class * extends android.app.Service { <init>(...); *; }
 -keep public class * extends android.content.BroadcastReceiver { <init>(...); *; }
 -keep class com.cadence.routine.core.alarm.** { *; }
+-keep class com.cadence.routine.core.alarm.LockdownOverlayManager$* { *; }
+-keep class com.cadence.routine.core.alarm.CadenceAlarmService { *; }
+-keep class com.cadence.routine.core.alarm.ReminderFreezeWatcherService { *; }
+-keep class com.cadence.routine.core.alarm.FrozenReminderResumer { *; }
 -keep class com.cadence.routine.core.shield.** { *; }
 -keep class com.cadence.routine.feature.lockdown.** { *; }
 -keep class com.cadence.routine.feature.shields.** { *; }

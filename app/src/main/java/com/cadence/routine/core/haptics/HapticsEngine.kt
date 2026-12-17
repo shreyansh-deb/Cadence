@@ -1,6 +1,7 @@
 package com.cadence.routine.core.haptics
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -14,6 +15,19 @@ class HapticsEngine(context: Context) {
 
     @Volatile
     var hapticsEnabled: Boolean = true
+
+    @Volatile
+    var respectRingerMode: Boolean = true
+
+    private val audioManager: AudioManager? =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+    private fun canVibrateNow(): Boolean {
+        if (!hapticsEnabled) return false
+        if (!respectRingerMode) return true
+        val mode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        return mode != AudioManager.RINGER_MODE_SILENT
+    }
 
     private val vibrator: Vibrator? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -62,7 +76,7 @@ class HapticsEngine(context: Context) {
     }
 
     private fun vibratePredefined(effectId: Int, fallbackDurationMs: Long, fallbackAmp: Int) {
-        if (!hapticsEnabled) return
+        if (!canVibrateNow()) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         runCatching {
@@ -75,7 +89,7 @@ class HapticsEngine(context: Context) {
     }
 
     private fun vibrateDoublePulse() {
-        if (!hapticsEnabled) return
+        if (!canVibrateNow()) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         runCatching {
@@ -95,7 +109,7 @@ class HapticsEngine(context: Context) {
     }
 
     private fun vibrateOneShot(durationMs: Long, amplitude: Int) {
-        if (!hapticsEnabled) return
+        if (!canVibrateNow()) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         runCatching {

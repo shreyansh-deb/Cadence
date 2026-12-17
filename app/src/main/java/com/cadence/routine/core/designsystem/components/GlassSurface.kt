@@ -168,8 +168,8 @@ fun CadenceGlassSurface(
 }
 
 /**
- * Tactile Orion Store press scale (`0.97f` spring compress) deferred strictly to the
- * `graphicsLayer` draw phase so pressing triggers zero layout/composition passes.
+ * Press compress scale (`0.97f` spring) applied strictly in the `graphicsLayer`
+ * draw phase so pressing triggers no layout or composition passes.
  */
 fun Modifier.tactilePressScale(
     interactionSource: MutableInteractionSource,
@@ -195,7 +195,7 @@ fun Modifier.tactilePressScale(
 
 /**
  * Layered concentric scalloped icon halo (10% outer + 20% inner translucent
- * ScallopedCookieShape layers) inspired by Orion Store featured cards.
+ * [ScallopedCookieShape] layers) for featured cards.
  */
 @Composable
 fun ScallopedHaloBadge(

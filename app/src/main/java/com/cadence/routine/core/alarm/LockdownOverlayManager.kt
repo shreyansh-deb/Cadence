@@ -6,6 +6,9 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -13,7 +16,10 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
+import android.widget.Toast
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,9 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -42,11 +45,14 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.cadence.routine.CadenceApplication
+import com.cadence.routine.R
 import com.cadence.routine.core.designsystem.CadenceTheme
 import com.cadence.routine.data.local.FrequencyType
+import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitIconKey
 import com.cadence.routine.data.local.HabitLogEntity
+import com.cadence.routine.data.local.StrictnessTier
 import com.cadence.routine.data.local.entity.ShieldRuleType
 import com.cadence.routine.data.preferences.ThemeMode
 import com.cadence.routine.data.preferences.UserPreferences
@@ -103,21 +109,53 @@ class LockdownOverlayManager(private val context: Context) {
         closeSystemDialogsSafely()
         applyImmersiveOverlayMode(frame)
         frame.requestFocus()
-        runCatching { wm.updateViewLayout(frame, params) }
+        try {
+            wm.updateViewLayout(frame, params)
+        } catch (t: Throwable) {
+            Log.w(TAG, "updateViewLayout ignored", t)
+        }
     }
 
     fun show(
         habitId: Long,
         isTestTrigger: Boolean,
+        fallbackTitle: String = "Cadence Reminder",
+        fallbackSubtitle: String = "",
+        fallbackColorTone: HabitColorTone = HabitColorTone.PLUM,
+        fallbackFrequency: FrequencyType = FrequencyType.DAILY,
         onFocusLost: (() -> Unit)? = null,
-        onDismissFinished: () -> Unit,
+        onAttachFailed: (() -> Unit)? = null,
+        onDismissFinished: (userResolved: Boolean) -> Unit,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { show(habitId, isTestTrigger, onFocusLost, onDismissFinished) }
+            mainHandler.post {
+                show(
+                    habitId = habitId,
+                    isTestTrigger = isTestTrigger,
+                    fallbackTitle = fallbackTitle,
+                    fallbackSubtitle = fallbackSubtitle,
+                    fallbackColorTone = fallbackColorTone,
+                    fallbackFrequency = fallbackFrequency,
+                    onFocusLost = onFocusLost,
+                    onAttachFailed = onAttachFailed,
+                    onDismissFinished = onDismissFinished,
+                )
+            }
             return
         }
-        val wm = windowManager ?: return
-        val app = appContext as? CadenceApplication ?: return
+        val wm = windowManager ?: run {
+            onAttachFailed?.invoke()
+            return
+        }
+        if (!Settings.canDrawOverlays(appContext)) {
+            Log.w(TAG, "Overlay permission unavailable; falling back to LockdownActivity")
+            onAttachFailed?.invoke()
+            return
+        }
+        val app = appContext as? CadenceApplication ?: run {
+            onAttachFailed?.invoke()
+            return
+        }
         val container = app.container
 
         onFocusLostCallback = onFocusLost
@@ -134,12 +172,32 @@ class LockdownOverlayManager(private val context: Context) {
         }
         dismissInternal()
 
-        activeHabitId = habitId
-        activeIsTestTrigger = isTestTrigger
+        val isTest = TestTriggerConstants.isTest(habitId, isTestTrigger)
+        val resolvedId = if (isTest && habitId <= 0L) TestTriggerConstants.TEST_HABIT_ID else habitId
+        activeHabitId = resolvedId
+        activeIsTestTrigger = isTest
 
+        val syntheticFallback = HabitEntity(
+            id = resolvedId,
+            title = fallbackTitle.ifBlank {
+                if (isTest) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+            },
+            subtitle = fallbackSubtitle.ifBlank {
+                if (isTest) TestTriggerConstants.TEST_SUBTITLE else ""
+            },
+            colorTone = fallbackColorTone.name,
+            frequencyType = if (isTest && resolvedId == TestTriggerConstants.TEST_HABIT_ID) {
+                FrequencyType.DAILY.name
+            } else {
+                fallbackFrequency.name
+            },
+            strictness = StrictnessTier.LOCKDOWN.name,
+        )
+
+        val themedContext = ContextThemeWrapper(appContext, R.style.Theme_Cadence)
         val owner = OverlayLifecycleOwner()
         val frame = LockdownOverlayFrameLayout(
-            context = appContext,
+            context = themedContext,
             onReapplyImmersive = { view -> applyImmersiveOverlayMode(view) },
             onFocusLost = {
                 closeSystemDialogsSafely()
@@ -152,24 +210,39 @@ class LockdownOverlayManager(private val context: Context) {
             setBackgroundColor(android.graphics.Color.BLACK)
         }
 
-        val composeView = ComposeView(appContext).apply {
+        val composeView = ComposeView(themedContext).apply {
             setContent {
                 val prefs by container.userPreferencesRepository.userPreferencesFlow
                     .collectAsStateWithLifecycle(initialValue = UserPreferences())
                 val scope = rememberCoroutineScope()
 
-                var habit by remember { mutableStateOf<HabitEntity?>(null) }
+                var habit by remember(resolvedId, isTest, fallbackTitle) {
+                    mutableStateOf<HabitEntity?>(if (isTest) syntheticFallback else null)
+                }
                 var todayLog by remember { mutableStateOf<HabitLogEntity?>(null) }
                 var isClosing by remember { mutableStateOf(false) }
 
-                LaunchedEffect(habitId) {
-                    val loaded = container.cadenceRepository.getHabitById(habitId)
-                    if (loaded == null && habitId > 0L) {
-                        dismissInternal()
-                        onDismissFinished()
+                LaunchedEffect(resolvedId, isTest) {
+                    val loaded = if (!isTest && resolvedId > 0L) {
+                        container.cadenceRepository.getHabitById(resolvedId)
                     } else {
-                        habit = loaded
-                        todayLog = container.cadenceRepository.getTodayLog(habitId)
+                        null
+                    }
+                    when {
+                        loaded != null -> {
+                            habit = loaded
+                            todayLog = container.cadenceRepository.getTodayLog(loaded.id)
+                        }
+
+                        isTest -> {
+                            habit = syntheticFallback
+                            todayLog = null
+                        }
+
+                        else -> {
+                            dismissInternal()
+                            onDismissFinished(false)
+                        }
                     }
                 }
 
@@ -183,8 +256,6 @@ class LockdownOverlayManager(private val context: Context) {
                     performanceMode = prefs.performanceMode,
                     disableAnimations = prefs.disableAnimations,
                 ) {
-                    BackHandler(enabled = true) {}
-
                     habit?.let { resolvedHabit ->
                         LockdownScreenContent(
                             habit = resolvedHabit,
@@ -196,45 +267,72 @@ class LockdownOverlayManager(private val context: Context) {
                                 if (isClosing) return@LockdownScreenContent
                                 isClosing = true
                                 scope.launch {
-                                    AlarmNotificationHelper.cancelNotification(appContext, resolvedHabit.id)
-                                    if (resolvedHabit.resolvedFrequency() == FrequencyType.INTERVAL) {
-                                        container.cadenceRepository.incrementIntervalHabit(resolvedHabit, delta = 1)
-                                        if (resolvedHabit.resolvedIconKey() == HabitIconKey.WATER) {
+                                    AlarmNotificationHelper.cancelNotification(
+                                        appContext,
+                                        resolvedHabit.id,
+                                        isTest,
+                                    )
+                                    val resolution = ReminderResolutionCoordinator.resolveCompletion(
+                                        habitId = resolvedHabit.id,
+                                        isTestTrigger = isTest,
+                                        cadenceRepository = container.cadenceRepository,
+                                        habitAlarmScheduler = container.habitAlarmScheduler,
+                                        fallbackHabit = resolvedHabit,
+                                        onShieldKeeperEarned = {
+                                            container.userPreferencesRepository.markShieldKeeperEarned()
+                                        },
+                                        onRefreshHydrationWidget = {
                                             HydrationGlanceWidget.refreshAll(appContext)
+                                        },
+                                    )
+                                    if (resolution.wasTestTrigger) {
+                                        mainHandler.post {
+                                            Toast.makeText(
+                                                appContext,
+                                                TestTriggerConstants.TEST_DISMISSED_TOAST,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                         }
-                                    } else {
-                                        container.cadenceRepository.markHabitCompletedForToday(resolvedHabit)
-                                    }
-                                    if (!isTestTrigger) {
-                                        container.habitAlarmScheduler.cancelPendingSnooze(resolvedHabit.id)
-                                        container.habitAlarmScheduler.scheduleHabit(
-                                            resolvedHabit,
-                                            minLeadMs = 15_000L,
-                                        )
-                                    }
-                                    val linkedShield = container.cadenceRepository.observeActiveShields().first()
-                                        .any { it.ruleType == ShieldRuleType.HABIT_GATED && it.linkedHabitId == resolvedHabit.id }
-                                    if (linkedShield) {
-                                        container.userPreferencesRepository.markShieldKeeperEarned()
                                     }
                                     delay(220L)
                                     dismissInternal()
-                                    onDismissFinished()
+                                    onDismissFinished(true)
                                 }
                             },
                             onSnoozeHold = {
                                 if (isClosing) return@LockdownScreenContent
                                 isClosing = true
                                 scope.launch {
-                                    AlarmNotificationHelper.cancelNotification(appContext, resolvedHabit.id)
-                                    container.userPreferencesRepository.markHabitSnoozedToday(
-                                        habitId = resolvedHabit.id,
-                                        dateKey = LocalDate.now().toString(),
+                                    AlarmNotificationHelper.cancelNotification(
+                                        appContext,
+                                        resolvedHabit.id,
+                                        isTest,
                                     )
-                                    container.habitAlarmScheduler.scheduleSnooze(resolvedHabit.id, delayMinutes = 10)
+                                    val snoozedReal = ReminderResolutionCoordinator.resolveSnooze(
+                                        habitId = resolvedHabit.id,
+                                        isTestTrigger = isTest,
+                                        delayMinutes = 10,
+                                        cadenceRepository = container.cadenceRepository,
+                                        habitAlarmScheduler = container.habitAlarmScheduler,
+                                        onSnoozeRecorded = { snoozedId, dateKey ->
+                                            container.userPreferencesRepository.markHabitSnoozedToday(
+                                                habitId = snoozedId,
+                                                dateKey = dateKey,
+                                            )
+                                        },
+                                    )
+                                    if (!snoozedReal) {
+                                        mainHandler.post {
+                                            Toast.makeText(
+                                                appContext,
+                                                TestTriggerConstants.TEST_DISMISSED_TOAST,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
                                     delay(160L)
                                     dismissInternal()
-                                    onDismissFinished()
+                                    onDismissFinished(true)
                                 }
                             },
                         )
@@ -275,10 +373,20 @@ class LockdownOverlayManager(private val context: Context) {
             }
         }
 
+        // Initialize SavedState & Lifecycle AND attach all ViewTree owners strictly BEFORE addView()
         owner.attachToView(frame)
 
-        val attached = runCatching {
+        val attached = try {
             wm.addView(frame, params)
+            frame.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        applyImmersiveOverlayMode(v)
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                },
+            )
             frame.setOnApplyWindowInsetsListener { v, insets ->
                 applyImmersiveOverlayMode(v)
                 insets
@@ -288,7 +396,16 @@ class LockdownOverlayManager(private val context: Context) {
                 frame.requestFocus()
             }
             true
-        }.getOrElse { false }
+        } catch (e: WindowManager.BadTokenException) {
+            Log.e(TAG, "Lockdown overlay addView BadTokenException", e)
+            false
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Lockdown overlay addView SecurityException", e)
+            false
+        } catch (t: Throwable) {
+            Log.e(TAG, "Lockdown overlay addView unexpected error", t)
+            false
+        }
 
         if (attached) {
             rootContainer = frame
@@ -297,6 +414,11 @@ class LockdownOverlayManager(private val context: Context) {
             _overlayActiveFlow.value = true
         } else {
             owner.detachFromView(frame)
+            activeHabitId = -1L
+            activeIsTestTrigger = false
+            onFocusLostCallback = null
+            _overlayActiveFlow.value = false
+            onAttachFailed?.invoke()
         }
     }
 
@@ -320,8 +442,18 @@ class LockdownOverlayManager(private val context: Context) {
         _overlayActiveFlow.value = false
 
         if (frame != null) {
-            runCatching { windowManager?.removeViewImmediate(frame) }
-                .onFailure { runCatching { windowManager?.removeView(frame) } }
+            try {
+                windowManager?.removeViewImmediate(frame)
+            } catch (_: IllegalArgumentException) {
+                // Already detached
+            } catch (t: Throwable) {
+                Log.w(TAG, "removeViewImmediate failed; falling back to removeView", t)
+                try {
+                    windowManager?.removeView(frame)
+                } catch (_: IllegalArgumentException) {
+                } catch (_: Throwable) {
+                }
+            }
             owner?.detachFromView(frame)
         }
     }
@@ -336,17 +468,12 @@ class LockdownOverlayManager(private val context: Context) {
     }
 
     private fun applyImmersiveOverlayMode(view: View) {
+        if (!view.isAttachedToWindow) return
         runCatching {
-            ViewCompat.getWindowInsetsController(view)?.let { compat ->
-                compat.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                compat.hide(WindowInsetsCompat.Type.systemBars())
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                view.windowInsetsController?.let { controller ->
-                    controller.systemBarsBehavior =
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    controller.hide(WindowInsets.Type.systemBars())
+                view.windowInsetsController?.apply {
+                    hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -420,11 +547,15 @@ class LockdownOverlayManager(private val context: Context) {
     private class OverlayLifecycleOwner :
         LifecycleOwner,
         SavedStateRegistryOwner,
-        ViewModelStoreOwner {
+        ViewModelStoreOwner,
+        OnBackPressedDispatcherOwner {
 
         private val lifecycleRegistry = LifecycleRegistry(this)
         private val savedStateController = SavedStateRegistryController.create(this)
         private val store = ViewModelStore()
+        private val backDispatcher = OnBackPressedDispatcher {
+            // Consumed while Lockdown overlay is active
+        }
 
         override val lifecycle: Lifecycle
             get() = lifecycleRegistry
@@ -435,22 +566,30 @@ class LockdownOverlayManager(private val context: Context) {
         override val viewModelStore: ViewModelStore
             get() = store
 
+        override val onBackPressedDispatcher: OnBackPressedDispatcher
+            get() = backDispatcher
+
         fun attachToView(view: View) {
-            view.setViewTreeLifecycleOwner(this)
-            view.setViewTreeSavedStateRegistryOwner(this)
-            view.setViewTreeViewModelStoreOwner(this)
             savedStateController.performAttach()
             savedStateController.performRestore(null)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            view.setViewTreeLifecycleOwner(this)
+            view.setViewTreeSavedStateRegistryOwner(this)
+            view.setViewTreeViewModelStoreOwner(this)
+            view.setViewTreeOnBackPressedDispatcherOwner(this)
         }
 
         fun detachFromView(view: View) {
             runCatching {
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                }
+                if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                }
             }
             store.clear()
             view.setViewTreeLifecycleOwner(null)
@@ -460,6 +599,7 @@ class LockdownOverlayManager(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "LockdownOverlayManager"
         private val _overlayActiveFlow = MutableStateFlow(false)
         val overlayActiveFlow: StateFlow<Boolean> = _overlayActiveFlow.asStateFlow()
     }

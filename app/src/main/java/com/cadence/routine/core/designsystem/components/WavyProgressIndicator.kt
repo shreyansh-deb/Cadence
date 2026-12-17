@@ -43,9 +43,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Material 3 Expressive animated sine-wave progress bar isolated at the leaf `Canvas` draw scope.
- * Reading animated wave phase strictly inside `Canvas` guarantees 120fps animation with
- * zero per-frame recompositions in parent cards or screens.
+ * Animated sine-wave progress bar isolated inside the `Canvas` draw scope so wave
+ * phase updates do not recompose parent cards or screens.
  */
 @Composable
 fun WavyProgressIndicator(

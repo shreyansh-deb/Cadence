@@ -1,0 +1,9 @@
+Cadence is an offline Android habit tracker, hydration timer, and focus app blocker built for routines you cannot easily ignore.
+
+Features:
+* Hydration & Routines: Interval water tracking windows, daily and weekly habits grouped automatically by time of day (Morning, Afternoon, Evening, Night), 2-second hold-to-complete cards to prevent accidental taps, and a home screen Glance widget.
+* Three Reminder Tiers: Choose Gentle notifications, looping Alarm chimes, or a full-screen Lockdown overlay that stays active until you hold 3 seconds to finish or 1 second to snooze for 10 minutes.
+* Focus Shields: Block distracting apps with Quiet Hours schedules, Daily Cap usage budgets, or Earn Unlock rules tied to a habit. Includes up to 2 emergency 5-minute Grace Passes per day via a 3-second hold.
+* Quiet Schedules & Ringer Freeze: Built-in Sleep and College schedules (Drop or Hold & Resume policies), quick manual Pause Reminders with optional timer, and automatic queuing while the phone is on Silent or Vibrate.
+* Themes, Typography & Audio: Five theme modes (OLED, Dark, Dusk, Light, System), five palettes (Iris, Ocean, Forest, Sunset, Rose) plus Material You, Solid/Translucent/Liquid Glass surfaces, four font options with tabular numbers, and synthesized sound effects paired with haptics.
+* Private & Local: Runs completely offline on Room and DataStore with zero accounts or tracking, plus optional GitHub Releases update checks in Settings.

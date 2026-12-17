@@ -8,6 +8,7 @@ import com.cadence.routine.MainActivity
 import com.cadence.routine.core.permissions.CadencePermissions
 import com.cadence.routine.data.local.CadenceDao
 import com.cadence.routine.data.local.FrequencyType
+import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitLogEntity
 import com.cadence.routine.data.local.StrictnessTier
@@ -52,6 +53,10 @@ interface AlarmDispatchTarget {
         strictness: StrictnessTier,
         triggerAtMillis: Long,
         canExact: Boolean,
+        title: String = "Cadence Reminder",
+        subtitle: String = "",
+        colorTone: String = HabitColorTone.PLUM.name,
+        frequencyType: String = FrequencyType.DAILY.name,
     ) {
         if (canExact) {
             when (strictness) {
@@ -137,8 +142,12 @@ class HabitAlarmScheduler internal constructor(
         dispatchTarget.cancelTrigger(habitId = habitId, isTestTrigger = false, isSnooze = true)
     }
 
-    suspend fun scheduleSnooze(habitId: Long, delayMinutes: Int = 15) {
-        if (habitId <= 0L) return
+    suspend fun scheduleSnooze(
+        habitId: Long,
+        delayMinutes: Int = 15,
+        isTestTrigger: Boolean = false,
+    ) {
+        if (TestTriggerConstants.isTest(habitId, isTestTrigger)) return
         val habit = dao.getHabitById(habitId) ?: return
         val triggerAt = clockMillis() + (delayMinutes.coerceAtLeast(1) * 60_000L)
         scheduleExactOrFallback(
@@ -151,24 +160,44 @@ class HabitAlarmScheduler internal constructor(
     }
 
     suspend fun scheduleTestTrigger(
-        habitId: Long,
+        habitId: Long = TestTriggerConstants.TEST_HABIT_ID,
         delaySeconds: Int = 5,
         overrideStrictness: StrictnessTier? = null,
+        fallbackHabit: HabitEntity? = null,
     ) {
-        if (habitId <= 0L) return
-        val habit = dao.getHabitById(habitId) ?: return
-        val effectiveStrictness = overrideStrictness ?: habit.resolvedStrictness()
+        val isSyntheticOnly = habitId <= 0L
+        val loadedHabit = if (!isSyntheticOnly && fallbackHabit == null) {
+            dao.getHabitById(habitId)
+        } else {
+            null
+        }
+        val effectiveStrictness = overrideStrictness
+            ?: fallbackHabit?.resolvedStrictness()
+            ?: loadedHabit?.resolvedStrictness()
+            ?: StrictnessTier.GENTLE
+        val habit = fallbackHabit
+            ?: loadedHabit
+            ?: TestTriggerConstants.syntheticHabit(effectiveStrictness)
+        val resolvedHabitId = if (isSyntheticOnly) {
+            TestTriggerConstants.TEST_HABIT_ID
+        } else {
+            habit.id
+        }
         val triggerAt = clockMillis() + (delaySeconds.coerceAtLeast(1) * 1_000L)
-        if (overrideStrictness != null) {
+        if (overrideStrictness != null || fallbackHabit != null || isSyntheticOnly) {
             dispatchTarget.scheduleTestTriggerWithStrictness(
-                habitId = habit.id,
+                habitId = resolvedHabitId,
                 strictness = effectiveStrictness,
                 triggerAtMillis = triggerAt,
                 canExact = dispatchTarget.canScheduleExactAlarms(),
+                title = habit.title,
+                subtitle = habit.subtitle,
+                colorTone = habit.colorTone,
+                frequencyType = habit.frequencyType,
             )
         } else {
             scheduleExactOrFallback(
-                habitId = habit.id,
+                habitId = resolvedHabitId,
                 strictness = effectiveStrictness,
                 triggerAtMillis = triggerAt,
                 isTestTrigger = true,
@@ -337,9 +366,14 @@ class HabitAlarmScheduler internal constructor(
         ) {
             val manager = alarmManager ?: return
             val pi = buildTriggerPendingIntent(habitId, isTestTrigger, isSnooze)
+            val showRequestCode = if (TestTriggerConstants.isTest(habitId, isTestTrigger)) {
+                TestTriggerConstants.TEST_REQUEST_CODE_BASE + 50
+            } else {
+                (habitId and 0x0001FFFFL).toInt()
+            }
             val showIntent = PendingIntent.getActivity(
                 appContext,
-                (habitId and 0x0FFFFFFFL).toInt(),
+                showRequestCode,
                 Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 },
@@ -404,6 +438,10 @@ class HabitAlarmScheduler internal constructor(
             strictness: StrictnessTier,
             triggerAtMillis: Long,
             canExact: Boolean,
+            title: String,
+            subtitle: String,
+            colorTone: String,
+            frequencyType: String,
         ) {
             val manager = alarmManager ?: return
             val pi = buildTriggerPendingIntent(
@@ -411,13 +449,22 @@ class HabitAlarmScheduler internal constructor(
                 isTestTrigger = true,
                 isSnooze = false,
                 overrideStrictness = strictness,
+                title = title,
+                subtitle = subtitle,
+                colorTone = colorTone,
+                frequencyType = frequencyType,
             )
             if (canExact) {
                 when (strictness) {
                     StrictnessTier.ALARM, StrictnessTier.LOCKDOWN -> {
+                        val showRequestCode = if (TestTriggerConstants.isTest(habitId, isTestTrigger = true)) {
+                            TestTriggerConstants.TEST_REQUEST_CODE_BASE + 50
+                        } else {
+                            (habitId and 0x0001FFFFL).toInt()
+                        }
                         val showIntent = PendingIntent.getActivity(
                             appContext,
-                            (habitId and 0x0FFFFFFFL).toInt(),
+                            showRequestCode,
                             Intent(appContext, MainActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                             },
@@ -457,26 +504,43 @@ class HabitAlarmScheduler internal constructor(
             isTestTrigger: Boolean,
             isSnooze: Boolean,
             overrideStrictness: StrictnessTier? = null,
+            title: String? = null,
+            subtitle: String? = null,
+            colorTone: String? = null,
+            frequencyType: String? = null,
         ): PendingIntent {
+            val isTest = TestTriggerConstants.isTest(habitId, isTestTrigger)
             val action = when {
-                isTestTrigger -> ACTION_TRIGGER_TEST
+                isTest -> ACTION_TRIGGER_TEST
                 isSnooze -> ACTION_TRIGGER_SNOOZE
                 else -> ACTION_TRIGGER_HABIT
             }
-            val kindOffset = when {
-                isTestTrigger && overrideStrictness != null -> 3
-                isTestTrigger -> 2
-                isSnooze -> 1
-                else -> 0
-            }
-            val requestCode = ((habitId and 0x0FFFFFFFL).toInt() * 4) + kindOffset
+            val requestCode = computeTriggerRequestCode(
+                habitId = habitId,
+                isTestTrigger = isTest,
+                isSnooze = isSnooze,
+                overrideStrictness = overrideStrictness,
+            )
             val intent = Intent(appContext, AlarmTriggerReceiver::class.java).apply {
                 this.action = action
                 putExtra(EXTRA_HABIT_ID, habitId)
-                putExtra(EXTRA_IS_TEST_TRIGGER, isTestTrigger)
-                putExtra(EXTRA_IS_SNOOZE, isSnooze)
+                putExtra(EXTRA_IS_TEST_TRIGGER, isTest)
+                putExtra(EXTRA_IS_SNOOZE, if (isTest) false else isSnooze)
                 if (overrideStrictness != null) {
                     putExtra(EXTRA_OVERRIDE_STRICTNESS, overrideStrictness.name)
+                    putExtra(EXTRA_STRICTNESS, overrideStrictness.name)
+                }
+                if (!title.isNullOrBlank()) {
+                    putExtra(EXTRA_TITLE, title)
+                }
+                if (subtitle != null) {
+                    putExtra(EXTRA_SUBTITLE, subtitle)
+                }
+                if (!colorTone.isNullOrBlank()) {
+                    putExtra(EXTRA_COLOR_TONE, colorTone)
+                }
+                if (!frequencyType.isNullOrBlank()) {
+                    putExtra(EXTRA_FREQUENCY_TYPE, frequencyType)
                 }
             }
             return PendingIntent.getBroadcast(
@@ -494,8 +558,29 @@ class HabitAlarmScheduler internal constructor(
         const val ACTION_TRIGGER_TEST = "com.cadence.routine.action.TRIGGER_TEST"
 
         const val EXTRA_HABIT_ID = "extra_habit_id"
-        const val EXTRA_IS_TEST_TRIGGER = "extra_is_test_trigger"
+        const val EXTRA_IS_TEST_TRIGGER = TestTriggerConstants.EXTRA_IS_TEST_TRIGGER
         const val EXTRA_IS_SNOOZE = "extra_is_snooze"
         const val EXTRA_OVERRIDE_STRICTNESS = "extra_override_strictness"
+        const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_SUBTITLE = "extra_subtitle"
+        const val EXTRA_COLOR_TONE = "extra_color_tone"
+        const val EXTRA_STRICTNESS = "extra_strictness"
+        const val EXTRA_FREQUENCY_TYPE = "extra_frequency_type"
+
+        fun computeTriggerRequestCode(
+            habitId: Long,
+            isTestTrigger: Boolean,
+            isSnooze: Boolean,
+            overrideStrictness: StrictnessTier? = null,
+        ): Int {
+            if (TestTriggerConstants.isTest(habitId, isTestTrigger)) {
+                return TestTriggerConstants.requestCodeForStrictness(
+                    overrideStrictness ?: StrictnessTier.GENTLE,
+                )
+            }
+            val safeIdPart = (habitId and 0x0001FFFFL).toInt()
+            val kindOffset = if (isSnooze) 1 else 0
+            return (safeIdPart * 4) + kindOffset
+        }
     }
 }

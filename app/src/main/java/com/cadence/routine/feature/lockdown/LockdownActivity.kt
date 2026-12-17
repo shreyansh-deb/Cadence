@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -81,6 +84,8 @@ import com.cadence.routine.CadenceApplication
 import com.cadence.routine.core.alarm.AlarmNotificationHelper
 import com.cadence.routine.core.alarm.CadenceAlarmService
 import com.cadence.routine.core.alarm.HabitAlarmScheduler
+import com.cadence.routine.core.alarm.ReminderResolutionCoordinator
+import com.cadence.routine.core.alarm.TestTriggerConstants
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.CadenceTheme
 import com.cadence.routine.core.designsystem.LocalCadenceColors
@@ -93,9 +98,11 @@ import com.cadence.routine.core.designsystem.components.WavyProgressIndicator
 import com.cadence.routine.core.designsystem.components.habitIconFor
 import com.cadence.routine.core.haptics.HapticsEngine
 import com.cadence.routine.data.local.FrequencyType
+import com.cadence.routine.data.local.HabitColorTone
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitIconKey
 import com.cadence.routine.data.local.HabitLogEntity
+import com.cadence.routine.data.local.StrictnessTier
 import com.cadence.routine.data.local.entity.ShieldRuleType
 import com.cadence.routine.data.preferences.ThemeMode
 import com.cadence.routine.data.preferences.UserPreferences
@@ -117,19 +124,64 @@ class LockdownActivity : ComponentActivity() {
 
     private var activeHabitId by mutableLongStateOf(-1L)
     private var activeIsTestTrigger by mutableStateOf(false)
+    private var fallbackTitle by mutableStateOf("Cadence Reminder")
+    private var fallbackSubtitle by mutableStateOf("")
+    private var fallbackColorTone by mutableStateOf(HabitColorTone.PLUM)
+    private var fallbackFrequency by mutableStateOf(FrequencyType.DAILY)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         configureLockscreenFlags()
         super.onCreate(savedInstanceState)
 
-        activeHabitId = savedInstanceState?.getLong(HabitAlarmScheduler.EXTRA_HABIT_ID, -1L)
-            ?.takeIf { it > 0L }
+        val rawHabitId = savedInstanceState?.getLong(HabitAlarmScheduler.EXTRA_HABIT_ID, -1L)
             ?: intent.getLongExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, -1L)
-        activeIsTestTrigger = savedInstanceState?.getBoolean(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, false)
-            ?: intent.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, false)
+        activeIsTestTrigger = TestTriggerConstants.isTest(
+            habitId = rawHabitId,
+            isTestTrigger = savedInstanceState?.getBoolean(TestTriggerConstants.EXTRA_IS_TEST_TRIGGER, false)
+                ?: intent.getBooleanExtra(TestTriggerConstants.EXTRA_IS_TEST_TRIGGER, false),
+        )
+        activeHabitId = if (activeIsTestTrigger && rawHabitId <= 0L) {
+            TestTriggerConstants.TEST_HABIT_ID
+        } else {
+            rawHabitId
+        }
+        fallbackTitle = savedInstanceState?.getString(HabitAlarmScheduler.EXTRA_TITLE)
+            ?: intent.getStringExtra(HabitAlarmScheduler.EXTRA_TITLE)
+            ?: intent.getStringExtra(CadenceAlarmService.EXTRA_HABIT_TITLE)
+            ?: if (activeIsTestTrigger) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+        fallbackSubtitle = savedInstanceState?.getString(HabitAlarmScheduler.EXTRA_SUBTITLE)
+            ?: intent.getStringExtra(HabitAlarmScheduler.EXTRA_SUBTITLE)
+            ?: intent.getStringExtra(CadenceAlarmService.EXTRA_HABIT_SUBTITLE)
+            ?: if (activeIsTestTrigger) TestTriggerConstants.TEST_SUBTITLE else ""
+        val toneRaw = savedInstanceState?.getString(HabitAlarmScheduler.EXTRA_COLOR_TONE)
+            ?: intent.getStringExtra(HabitAlarmScheduler.EXTRA_COLOR_TONE)
+        fallbackColorTone = runCatching {
+            if (!toneRaw.isNullOrBlank()) HabitColorTone.valueOf(toneRaw) else HabitColorTone.PLUM
+        }.getOrDefault(HabitColorTone.PLUM)
+        val freqRaw = savedInstanceState?.getString(EXTRA_FREQUENCY_TYPE)
+            ?: intent.getStringExtra(EXTRA_FREQUENCY_TYPE)
+        fallbackFrequency = if (activeIsTestTrigger && activeHabitId == TestTriggerConstants.TEST_HABIT_ID) {
+            FrequencyType.DAILY
+        } else {
+            runCatching {
+                if (!freqRaw.isNullOrBlank()) FrequencyType.valueOf(freqRaw) else FrequencyType.DAILY
+            }.getOrDefault(FrequencyType.DAILY)
+        }
 
         val appContainer = (application as CadenceApplication).container
+        val syntheticFallback = HabitEntity(
+            id = activeHabitId,
+            title = fallbackTitle.ifBlank {
+                if (activeIsTestTrigger) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+            },
+            subtitle = fallbackSubtitle.ifBlank {
+                if (activeIsTestTrigger) TestTriggerConstants.TEST_SUBTITLE else ""
+            },
+            colorTone = fallbackColorTone.name,
+            frequencyType = fallbackFrequency.name,
+            strictness = StrictnessTier.LOCKDOWN.name,
+        )
 
         setContent {
             val prefs by appContainer.userPreferencesRepository.userPreferencesFlow
@@ -137,7 +189,11 @@ class LockdownActivity : ComponentActivity() {
             val alarmServiceRunning by CadenceAlarmService.isRunningFlow.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
 
-            var habit by remember { mutableStateOf<HabitEntity?>(null) }
+            var habit by remember(activeHabitId, activeIsTestTrigger, fallbackTitle) {
+                mutableStateOf<HabitEntity?>(
+                    if (activeIsTestTrigger) syntheticFallback else null,
+                )
+            }
             var todayLog by remember { mutableStateOf<HabitLogEntity?>(null) }
             var isClosing by remember { mutableStateOf(false) }
 
@@ -147,13 +203,26 @@ class LockdownActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(activeHabitId) {
-                val loadedHabit = appContainer.cadenceRepository.getHabitById(activeHabitId)
-                if (loadedHabit == null && activeHabitId > 0L) {
-                    finishLockdownCleanly()
+            LaunchedEffect(activeHabitId, activeIsTestTrigger) {
+                val loadedHabit = if (!activeIsTestTrigger && activeHabitId > 0L) {
+                    appContainer.cadenceRepository.getHabitById(activeHabitId)
                 } else {
-                    habit = loadedHabit
-                    todayLog = appContainer.cadenceRepository.getTodayLog(activeHabitId)
+                    null
+                }
+                when {
+                    loadedHabit != null -> {
+                        habit = loadedHabit
+                        todayLog = appContainer.cadenceRepository.getTodayLog(loadedHabit.id)
+                    }
+
+                    activeIsTestTrigger -> {
+                        habit = syntheticFallback
+                        todayLog = null
+                    }
+
+                    else -> {
+                        finishLockdownCleanly()
+                    }
                 }
             }
 
@@ -193,27 +262,33 @@ class LockdownActivity : ComponentActivity() {
                             if (isClosing) return@LockdownScreenContent
                             isClosing = true
                             scope.launch {
-                                AlarmNotificationHelper.cancelNotification(applicationContext, resolvedHabit.id)
-                                CadenceAlarmService.stop(applicationContext)
-                                if (resolvedHabit.resolvedFrequency() == FrequencyType.INTERVAL) {
-                                    appContainer.cadenceRepository.incrementIntervalHabit(resolvedHabit, delta = 1)
-                                    if (resolvedHabit.resolvedIconKey() == HabitIconKey.WATER) {
+                                AlarmNotificationHelper.cancelNotification(
+                                    applicationContext,
+                                    resolvedHabit.id,
+                                    activeIsTestTrigger,
+                                )
+                                CadenceAlarmService.completeOrSnoozeAndStop(applicationContext)
+                                val resolution = ReminderResolutionCoordinator.resolveCompletion(
+                                    habitId = resolvedHabit.id,
+                                    isTestTrigger = activeIsTestTrigger,
+                                    cadenceRepository = appContainer.cadenceRepository,
+                                    habitAlarmScheduler = appContainer.habitAlarmScheduler,
+                                    fallbackHabit = resolvedHabit,
+                                    onShieldKeeperEarned = {
+                                        appContainer.userPreferencesRepository.markShieldKeeperEarned()
+                                    },
+                                    onRefreshHydrationWidget = {
                                         HydrationGlanceWidget.refreshAll(applicationContext)
+                                    },
+                                )
+                                if (resolution.wasTestTrigger) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        Toast.makeText(
+                                            applicationContext,
+                                            TestTriggerConstants.TEST_DISMISSED_TOAST,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
                                     }
-                                } else {
-                                    appContainer.cadenceRepository.markHabitCompletedForToday(resolvedHabit)
-                                }
-                                if (!activeIsTestTrigger) {
-                                    appContainer.habitAlarmScheduler.cancelPendingSnooze(resolvedHabit.id)
-                                    appContainer.habitAlarmScheduler.scheduleHabit(
-                                        resolvedHabit,
-                                        minLeadMs = 15_000L,
-                                    )
-                                }
-                                val linkedShield = appContainer.cadenceRepository.observeActiveShields().first()
-                                    .any { it.ruleType == ShieldRuleType.HABIT_GATED && it.linkedHabitId == resolvedHabit.id }
-                                if (linkedShield) {
-                                    appContainer.userPreferencesRepository.markShieldKeeperEarned()
                                 }
                                 delay(220L)
                                 finishLockdownCleanly()
@@ -223,13 +298,34 @@ class LockdownActivity : ComponentActivity() {
                             if (isClosing) return@LockdownScreenContent
                             isClosing = true
                             scope.launch {
-                                AlarmNotificationHelper.cancelNotification(applicationContext, resolvedHabit.id)
-                                CadenceAlarmService.stop(applicationContext)
-                                appContainer.userPreferencesRepository.markHabitSnoozedToday(
-                                    habitId = resolvedHabit.id,
-                                    dateKey = LocalDate.now().toString(),
+                                AlarmNotificationHelper.cancelNotification(
+                                    applicationContext,
+                                    resolvedHabit.id,
+                                    activeIsTestTrigger,
                                 )
-                                appContainer.habitAlarmScheduler.scheduleSnooze(resolvedHabit.id, delayMinutes = 10)
+                                CadenceAlarmService.completeOrSnoozeAndStop(applicationContext)
+                                val snoozedReal = ReminderResolutionCoordinator.resolveSnooze(
+                                    habitId = resolvedHabit.id,
+                                    isTestTrigger = activeIsTestTrigger,
+                                    delayMinutes = 10,
+                                    cadenceRepository = appContainer.cadenceRepository,
+                                    habitAlarmScheduler = appContainer.habitAlarmScheduler,
+                                    onSnoozeRecorded = { snoozedId, dateKey ->
+                                        appContainer.userPreferencesRepository.markHabitSnoozedToday(
+                                            habitId = snoozedId,
+                                            dateKey = dateKey,
+                                        )
+                                    },
+                                )
+                                if (!snoozedReal) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        Toast.makeText(
+                                            applicationContext,
+                                            TestTriggerConstants.TEST_DISMISSED_TOAST,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
                                 delay(160L)
                                 finishLockdownCleanly()
                             }
@@ -258,15 +354,28 @@ class LockdownActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putLong(HabitAlarmScheduler.EXTRA_HABIT_ID, activeHabitId)
         outState.putBoolean(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, activeIsTestTrigger)
+        outState.putString(HabitAlarmScheduler.EXTRA_TITLE, fallbackTitle)
+        outState.putString(HabitAlarmScheduler.EXTRA_SUBTITLE, fallbackSubtitle)
+        outState.putString(HabitAlarmScheduler.EXTRA_COLOR_TONE, fallbackColorTone.name)
+        outState.putString(EXTRA_FREQUENCY_TYPE, fallbackFrequency.name)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val newId = intent.getLongExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, -1L)
-        if (newId > 0L) {
-            activeHabitId = newId
-            activeIsTestTrigger = intent.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, false)
+        activeHabitId = intent.getLongExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, activeHabitId)
+        activeIsTestTrigger = intent.getBooleanExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, activeIsTestTrigger)
+        intent.getStringExtra(HabitAlarmScheduler.EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let {
+            fallbackTitle = it
+        }
+        intent.getStringExtra(HabitAlarmScheduler.EXTRA_SUBTITLE)?.let {
+            fallbackSubtitle = it
+        }
+        intent.getStringExtra(HabitAlarmScheduler.EXTRA_COLOR_TONE)?.let { raw ->
+            runCatching { HabitColorTone.valueOf(raw) }.getOrNull()?.let { fallbackColorTone = it }
+        }
+        intent.getStringExtra(EXTRA_FREQUENCY_TYPE)?.let { raw ->
+            runCatching { FrequencyType.valueOf(raw) }.getOrNull()?.let { fallbackFrequency = it }
         }
     }
 
@@ -322,6 +431,8 @@ class LockdownActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val EXTRA_FREQUENCY_TYPE = "extra_frequency_type"
+
         @Volatile
         var isForegroundActive: Boolean = false
             private set
@@ -330,12 +441,29 @@ class LockdownActivity : ComponentActivity() {
             context: Context,
             habitId: Long,
             isTestTrigger: Boolean,
+            title: String = "",
+            subtitle: String = "",
+            colorTone: String = HabitColorTone.PLUM.name,
+            strictness: String = StrictnessTier.LOCKDOWN.name,
+            frequencyType: String = FrequencyType.DAILY.name,
         ): Intent = Intent(context, LockdownActivity::class.java).apply {
+            val isTest = TestTriggerConstants.isTest(habitId, isTestTrigger)
+            val resolvedTitle = title.ifBlank {
+                if (isTest) TestTriggerConstants.TEST_TITLE else "Cadence Reminder"
+            }
+            val resolvedSubtitle = subtitle.ifBlank {
+                if (isTest) TestTriggerConstants.TEST_SUBTITLE else ""
+            }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(HabitAlarmScheduler.EXTRA_HABIT_ID, habitId)
-            putExtra(HabitAlarmScheduler.EXTRA_IS_TEST_TRIGGER, isTestTrigger)
+            putExtra(TestTriggerConstants.EXTRA_IS_TEST_TRIGGER, isTest)
+            putExtra(HabitAlarmScheduler.EXTRA_TITLE, resolvedTitle)
+            putExtra(HabitAlarmScheduler.EXTRA_SUBTITLE, resolvedSubtitle)
+            putExtra(HabitAlarmScheduler.EXTRA_COLOR_TONE, colorTone)
+            putExtra(HabitAlarmScheduler.EXTRA_STRICTNESS, strictness)
+            putExtra(EXTRA_FREQUENCY_TYPE, frequencyType)
         }
     }
 }

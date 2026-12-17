@@ -1,5 +1,10 @@
 package com.cadence.routine.feature.settings
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
@@ -48,17 +55,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.cadence.routine.BuildConfig
+import com.cadence.routine.core.alarm.ActiveQuietState
+import com.cadence.routine.core.alarm.QuietWindowEvaluator
 import com.cadence.routine.core.audio.CadenceSoundEngine
 import com.cadence.routine.core.designsystem.LocalCadenceColors
 import com.cadence.routine.core.designsystem.LocalCadenceFontFamily
@@ -90,6 +105,10 @@ data class DeveloperLabActions(
     val onTriggerUpdateNotification: () -> Unit = {},
     val onPreviewRestrictedSettingsGuide: () -> Unit = {},
     val onToggleSimulateMissingPermissions: (Boolean) -> Unit = {},
+    val onToggleForceBypassFreeze: (Boolean) -> Unit = {},
+    val onTestDropWindow: () -> Unit = {},
+    val onTestHoldWindow: () -> Unit = {},
+    val onClearTestWindows: () -> Unit = {},
     val onReplayOnboarding: () -> Unit = {},
     val onForceSyncWidget: () -> Unit = {},
     val onRebuildSoundCache: () -> Unit = {},
@@ -109,14 +128,53 @@ fun DeveloperLabSheet(
     skippedVersion: String,
     lastNotifiedVersion: String,
     frozenQueueCount: Int,
+    activeQuietState: ActiveQuietState = ActiveQuietState(),
     simulateMissingPermissions: Boolean,
+    respectRingerMode: Boolean,
+    forceBypassFreeze: Boolean,
     actions: DeveloperLabActions,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val colors = LocalCadenceColors.current
     val fontFamily = LocalCadenceFontFamily.current
     val fontScale = LocalCadenceFontScale.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val audioManager = remember(context) {
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    var currentRingerMode by remember {
+        mutableIntStateOf(audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL)
+    }
+
+    DisposableEffect(context, audioManager) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.RINGER_MODE_CHANGED_ACTION) {
+                    currentRingerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                receiver,
+                IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+        onDispose {
+            runCatching { context.applicationContext.unregisterReceiver(receiver) }
+        }
+    }
+
+    val isSilenced = currentRingerMode == AudioManager.RINGER_MODE_SILENT ||
+        currentRingerMode == AudioManager.RINGER_MODE_VIBRATE
+    val ringerLabel = when (currentRingerMode) {
+        AudioManager.RINGER_MODE_SILENT -> "Silent"
+        AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+        else -> "Ringing"
+    }
 
     val repoLabel = remember {
         val owner = BuildConfig.GITHUB_OWNER.ifBlank { "unconfigured" }
@@ -217,6 +275,12 @@ fun DeveloperLabSheet(
                         fontScale = fontScale,
                     )
                     LabMetricRow(
+                        label = "Ringer State",
+                        value = if (respectRingerMode) "$ringerLabel (Auto-Freeze On)" else "$ringerLabel (Unrestricted)",
+                        fontFamily = fontFamily,
+                        fontScale = fontScale,
+                    )
+                    LabMetricRow(
                         label = "Install Unknown Apps",
                         value = if (canInstallPackages) "Allowed" else "Prompt Needed",
                         fontFamily = fontFamily,
@@ -239,8 +303,125 @@ fun DeveloperLabSheet(
                 }
             }
 
-            // 1. Instant & Delayed Strictness Quick Triggers
+            // Live Silent / Vibrate Freeze Status Banner
+            if (isSilenced && respectRingerMode) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (forceBypassFreeze) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        colors.coral.copy(alpha = 0.16f)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (forceBypassFreeze) {
+                                Icons.Rounded.Bolt
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            },
+                            contentDescription = null,
+                            tint = if (forceBypassFreeze) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                colors.coral
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (forceBypassFreeze) {
+                                    "Phone is $ringerLabel — Force Bypass Freeze is active"
+                                } else {
+                                    "Phone is currently $ringerLabel"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (forceBypassFreeze) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    colors.coral
+                                },
+                            )
+                            Text(
+                                text = if (forceBypassFreeze) {
+                                    "Test triggers (Lockdown 3s, Alarm 3s, Gentle) will fire immediately while muted."
+                                } else {
+                                    "Reminders will freeze until Ringing returns (enable Force Bypass Freeze below to force-test while muted)."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (forceBypassFreeze) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             LabSectionCard(title = "Strictness & Alarms") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.sheetContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = "Force Bypass Freeze",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Fire test Lockdown/Alarms immediately even in Silent or Vibrate",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        ExpressiveSwitch(
+                            checked = forceBypassFreeze,
+                            onCheckedChange = { checked ->
+                                soundEngine.playToggle(checked)
+                                actions.onToggleForceBypassFreeze(checked)
+                            },
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -308,7 +489,6 @@ fun DeveloperLabSheet(
                 )
             }
 
-            // 2. Focus Shields
             LabSectionCard(title = "Focus Shields") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -367,7 +547,6 @@ fun DeveloperLabSheet(
                 )
             }
 
-            // 3. Ringer Freeze Watcher
             LabSectionCard(title = "Ringer Freeze Watcher") {
                 LabActionPill(
                     label = "Queue Frozen Reminder",
@@ -390,7 +569,78 @@ fun DeveloperLabSheet(
                 )
             }
 
-            // 4. Rewards & Streaks
+            // 3b. Quiet Windows Sandbox
+            LabSectionCard(title = "Quiet Windows Sandbox") {
+                val quietStatusText = if (activeQuietState.isActive) {
+                    val endSuffix = if (activeQuietState.endsAtEpochMs > 0L) {
+                        " until ${QuietWindowEvaluator.formatEpochTime(activeQuietState.endsAtEpochMs)}"
+                    } else {
+                        ""
+                    }
+                    "Active: ${activeQuietState.label}$endSuffix (${activeQuietState.effectivePolicy.label})"
+                } else {
+                    "Inactive — alarms & snoozes fire normally"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.sheetContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = quietStatusText,
+                        style = cadenceTabularMetricStyle(
+                            fontFamily = fontFamily,
+                            sizeSp = 12.5f,
+                            fontScale = fontScale,
+                            weight = FontWeight.Medium,
+                        ),
+                        color = if (activeQuietState.isActive) {
+                            colors.coral
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabCompactChipButton(
+                        label = "Test Drop Window (1m)",
+                        icon = Icons.Rounded.NotificationsPaused,
+                        accentBg = colors.coral.copy(alpha = 0.22f),
+                        accentFg = colors.coral,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            actions.onTestDropWindow()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabCompactChipButton(
+                        label = "Test Hold Window (1m)",
+                        icon = Icons.Rounded.Timer,
+                        onClick = {
+                            soundEngine.playSoftTap()
+                            actions.onTestHoldWindow()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                LabActionPill(
+                    label = "Clear Test Windows",
+                    subtitle = "Remove temporary 1m sandbox Quiet Windows right away",
+                    icon = Icons.Rounded.DeleteOutline,
+                    onClick = {
+                        soundEngine.playUndoOrDelete()
+                        actions.onClearTestWindows()
+                    },
+                )
+            }
+
             LabSectionCard(title = "Streaks & Easter Eggs") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -443,7 +693,6 @@ fun DeveloperLabSheet(
                 }
             }
 
-            // 5. Auto-Updater & Restricted Settings
             LabSectionCard(title = "Auto-Updater & Permissions UI") {
                 LabActionPill(
                     label = "Check Real GitHub Now",
@@ -489,7 +738,6 @@ fun DeveloperLabSheet(
                 )
             }
 
-            // 6. Dev Controls & Full Reset
             LabSectionCard(title = "Dev Controls & Utilities") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),

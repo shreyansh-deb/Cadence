@@ -1,9 +1,13 @@
 package com.cadence.routine
 
 import com.cadence.routine.data.local.CadenceDao
+import com.cadence.routine.data.local.FrozenReminderDao
 import com.cadence.routine.data.local.HabitEntity
 import com.cadence.routine.data.local.HabitLogEntity
+import com.cadence.routine.data.local.QuietWindowDao
 import com.cadence.routine.data.local.ShieldRuleDao
+import com.cadence.routine.data.local.entity.FrozenReminderEntity
+import com.cadence.routine.data.local.entity.QuietWindowEntity
 import com.cadence.routine.data.local.entity.ShieldRuleEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -189,5 +193,94 @@ class InMemoryShieldRuleDao : ShieldRuleDao {
 
     override suspend fun deleteAllRules() {
         rulesFlow.value = emptyList()
+    }
+}
+
+class InMemoryFrozenReminderDao : FrozenReminderDao {
+
+    private val entriesFlow = MutableStateFlow<List<FrozenReminderEntity>>(emptyList())
+
+    override fun observeAll(): Flow<List<FrozenReminderEntity>> =
+        entriesFlow.map { list -> list.sortedBy { it.queuedAtEpochMs } }
+
+    override suspend fun getAllOnce(): List<FrozenReminderEntity> =
+        entriesFlow.value.sortedBy { it.queuedAtEpochMs }
+
+    override suspend fun countOnce(): Int = entriesFlow.value.size
+
+    override suspend fun upsert(entry: FrozenReminderEntity) {
+        entriesFlow.value = entriesFlow.value.filterNot { it.habitId == entry.habitId } + entry
+    }
+
+    override suspend fun deleteByHabitId(habitId: Long) {
+        entriesFlow.value = entriesFlow.value.filterNot { it.habitId == habitId }
+    }
+
+    override suspend fun deleteByHabitIds(habitIds: List<Long>) {
+        if (habitIds.isEmpty()) return
+        val ids = habitIds.toSet()
+        entriesFlow.value = entriesFlow.value.filterNot { it.habitId in ids }
+    }
+
+    override suspend fun deleteStaleBeforeDate(todayDateKey: String) {
+        entriesFlow.value = entriesFlow.value.filter { it.dateKey == todayDateKey }
+    }
+
+    override suspend fun clearAll() {
+        entriesFlow.value = emptyList()
+    }
+}
+
+class InMemoryQuietWindowDao : QuietWindowDao {
+
+    private var nextId = 1L
+    private val windowsFlow = MutableStateFlow<List<QuietWindowEntity>>(emptyList())
+
+    override fun observeAll(): Flow<List<QuietWindowEntity>> =
+        windowsFlow.map { list -> list.sortedBy { it.id } }
+
+    override suspend fun getAllOnce(): List<QuietWindowEntity> =
+        windowsFlow.value.sortedBy { it.id }
+
+    override suspend fun getAllEnabled(): List<QuietWindowEntity> =
+        windowsFlow.value.filter { it.isEnabled }.sortedBy { it.id }
+
+    override suspend fun getById(windowId: Long): QuietWindowEntity? =
+        windowsFlow.value.firstOrNull { it.id == windowId }
+
+    override suspend fun countOnce(): Int = windowsFlow.value.size
+
+    override suspend fun upsert(window: QuietWindowEntity): Long {
+        val assignedId = if (window.id == 0L) nextId++ else {
+            nextId = maxOf(nextId, window.id + 1)
+            window.id
+        }
+        val persisted = window.copy(id = assignedId)
+        windowsFlow.value = windowsFlow.value.filterNot { it.id == assignedId } + persisted
+        return assignedId
+    }
+
+    override suspend fun insertAll(windows: List<QuietWindowEntity>) {
+        for (window in windows) {
+            upsert(window)
+        }
+    }
+
+    override suspend fun deleteById(windowId: Long) {
+        windowsFlow.value = windowsFlow.value.filterNot { it.id == windowId }
+    }
+
+    override suspend fun deleteTestWindows() {
+        windowsFlow.value = windowsFlow.value.filterNot { it.isTestWindow() }
+    }
+
+    override suspend fun setEnabled(windowId: Long, isEnabled: Boolean) {
+        windowsFlow.value = windowsFlow.value.map { existing ->
+            if (existing.id == windowId) existing.copy(isEnabled = isEnabled) else existing
+        }
+    }
+
+    override suspend fun deleteAllWindows() {
+        windowsFlow.value = emptyList()
     }
 }
