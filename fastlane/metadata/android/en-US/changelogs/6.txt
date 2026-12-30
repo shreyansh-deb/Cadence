@@ -1,0 +1,10 @@
+Final Cadence release (v1.4.0): Cadence has moved to Inhabit
+
+A note from the developer:
+Cadence has been renamed and rebuilt as Inhabit (com.inhabit.app). All new features, fixes, and future releases now live in Inhabit at https://github.com/shreyansh-deb/Inhabit.
+
+What is included in this final update:
+- Built-in one-tap installer that downloads and installs the latest signed Inhabit APK directly from GitHub Releases.
+- Automatic detection when Inhabit is installed, with a one-tap Open Inhabit button, a Pause Cadence reminders toggle (enabled automatically to prevent duplicate alarms), and an Uninstall Cadence shortcut.
+- Because the app ID changed (com.cadence.routine to com.inhabit.app), Inhabit installs as a separate app alongside Cadence so you can review your routines before removing Cadence.
+- Redirects Check for Updates and background update notifications straight to the Inhabit migration screen.

@@ -2,59 +2,46 @@
   <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/assets/icon.png" width="96" height="96" alt="Cadence" />
 </p>
 
-<h1 align="center">Cadence</h1>
+<h1 align="center">Cadence (Moved to Inhabit)</h1>
+
+> **Notice:** Cadence has moved to **[Inhabit](https://github.com/shreyansh-deb/Inhabit)** (`com.inhabit.app`). All new features, bug fixes, and future updates live there going forward.
+>
+> This final **Cadence v1.4.0** release includes a built-in one-tap installer to download and install the latest signed Inhabit APK directly, plus a reminder pause switch so you do not get duplicate alarms.
 
 <p align="center">
-  An offline Android habit, hydration, and focus app with full-screen Lockdown reminders, app shields, and sleep/class Quiet Windows.
-</p>
-
-<p align="center">
-  <a href="https://github.com/shreyansh-deb/Cadence/releases/latest">Release v1.3.0</a> · Android 8.0+ · <a href="LICENSE">MIT License</a>
+  <a href="https://github.com/shreyansh-deb/Inhabit">Go to Inhabit</a> · <a href="https://github.com/shreyansh-deb/Cadence/releases/latest">Final Cadence v1.4.0</a> · Android 8.0+ · <a href="LICENSE">MIT License</a>
 </p>
 
 ---
 
-Most reminders fail because you can swipe a notification away in half a second and keep scrolling. Cadence adds just enough intentional friction so routines stick: choose between quiet notifications, persistent alarms, or a full-screen Lockdown overlay, lock distracting apps until a linked habit is finished, and pause everything automatically during sleep or class.
+## Moving to Inhabit
 
-Everything stays on your device with no accounts, analytics, or subscriptions.
+1. Update to **Cadence v1.4.0** (from GitHub Releases or Orion Store).
+2. Open Cadence to read the note from the developer and tap **Download & Install Inhabit**.
+3. Because the app ID changed (`com.cadence.routine` to `com.inhabit.app`), Inhabit installs as a separate app alongside Cadence.
+4. Once your routines are set up in Inhabit, tap **Open Inhabit** and **Uninstall Cadence** (Cadence also pauses its future reminders once Inhabit is detected).
 
-## Screenshots
+What is waiting in [Inhabit](https://github.com/shreyansh-deb/Inhabit): Daily, Weekly, and Monthly rhythm reports with 9:16 Story posters, the living presence mark, linked habits, improved rolling hydration timers, Quiet Windows, Silent and Vibrate Freeze, and offline JSON backup.
 
-| Today & Hydration | Lockdown | Focus Shields |
-| :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="230" alt="Today and Hydration" /> | <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="230" alt="Lockdown Reminder" /> | <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="230" alt="Focus Shields" /> |
+## Legacy Features in Cadence
 
-| Quiet Schedules | Look & Feel | Settings & Audio |
-| :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="230" alt="Quiet Schedules" /> | <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="230" alt="Look and Feel" /> | <img src="https://raw.githubusercontent.com/shreyansh-deb/Cadence/main/fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="230" alt="Settings and Audio" /> |
+* Hydration, daily, and weekly routines with 2-second hold-to-complete cards and a home screen widget.
+* Three reminder tiers: Gentle notifications, looping Alarms, and full-screen Lockdown overlays.
+* Focus Shields with Quiet Hours, Daily Cap budgets, and Earn Unlock rules.
+* Quiet Schedules (Sleep and College) and automatic Silent or Vibrate Freeze.
+* Five themes, five color palettes plus Material You, Solid/Translucent/Liquid Glass surfaces, and synthesized sound banks.
 
-## Features
+## Final Release APK
 
-* **Hydration & Daily/Weekly Routines**: Track interval water windows (such as 09:00 to 23:00 with configurable glass sizes), daily routines, and weekday-specific habits grouped automatically by Morning, Afternoon, Evening, and Night. Hold cards for 2 seconds to avoid accidental check-offs, or log water straight from the home screen Glance widget.
-* **Three Reminder Tiers**: Set each habit to **Gentle** (notification with Done and Snooze actions), **Alarm** (looping chime on the alarm stream), or **Lockdown** (full-screen overlay that stays pinned until you hold for 3 seconds to complete or hold 1 second to snooze for 10 minutes).
-* **Focus Shields**: Lock distracting apps with three rule types: **Quiet Hours** (scheduled time windows), **Daily Cap** (per-day usage budget across selected apps), and **Earn Unlock** (keep apps blocked after a start time until a linked habit is done). Need brief access? Hold 3 seconds on the block screen for a 5-minute Grace Pass (up to 2 per day).
-* **Quiet Schedules & Ringer Freeze**: Enable built-in **Sleep** (`Drop`) or **College** (`Hold & Resume`) schedules, toggle a quick manual **Pause Reminders** switch with optional timer, and let Cadence automatically freeze and re-deliver reminders if your phone is in Silent or Vibrate.
-* **Themes, Glass & Sound**: Switch between five theme modes (`OLED`, `Dark`, `Dusk`, `Light`, `System`), five accent palettes (`Iris`, `Ocean`, `Forest`, `Sunset`, `Rose`) plus Material You dynamic colors, three surface styles (`Solid`, `Translucent`, `Liquid Glass`), and four font options (`Plus Jakarta Sans`, `Outfit`, `Space Grotesk`, system sans) with tabular numbers. Includes three synthesized sound banks (`Droplet`, `Wood`, `Glass`), paired haptics, schedule-aware streaks, and hidden milestone trophies.
-* **Offline Storage & In-App Updates**: Habits, logs, shields, and schedules are saved locally using Room and DataStore. Check and install newer releases directly inside **Settings -> Updates** via GitHub Releases.
-
-## Install
-
-Download the signed `Cadence-v1.3.0.apk` from [GitHub Releases](https://github.com/shreyansh-deb/Cadence/releases/latest) on devices running Android 8.0 through Android 15 (API 26 to 35).
+Download the signed `Cadence-v1.4.0-migrate-to-Inhabit.apk` from [GitHub Releases](https://github.com/shreyansh-deb/Cadence/releases/latest) on Android 8.0 through Android 15 (API 26 to 35).
 
 ### Sideloading on Android 13+: Allow Restricted Settings
 
-Android blocks **Display Over Apps** and **Usage Access** by default on manually installed APKs. Cadence includes an in-app walkthrough under **Settings -> Permissions**, or you can enable it manually:
+If Android blocks **Install unknown apps**, **Display Over Apps**, or **Usage Access** on a manually installed APK:
 
-1. Open **Settings -> Apps -> Cadence** (*App Info*).
-2. Open the three-dot menu in the top-right corner and tap **Allow restricted settings**.
-3. Return to Cadence and grant **Display Over Apps** and **Usage Access**.
-
-## Tech Stack
-
-* Kotlin 2, Jetpack Compose, Material 3
-* Room (with KSP and schema exports), Jetpack DataStore, WorkManager, Jetpack Glance
-* Custom AGSL RuntimeShaders (Android 13+) and Haze backdrop blur
-* Synthesized 44.1 kHz PCM WAV audio via SoundPool and AudioTrack (`USAGE_ALARM`)
+1. Open **Settings -> Apps -> Cadence**.
+2. Tap the three-dot menu in the top-right corner and select **Allow restricted settings**.
+3. Return to Cadence and grant the permission you need.
 
 ## Build From Source
 
@@ -64,8 +51,6 @@ cd Cadence
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ```
-
-Release builds use `keystore.properties` if present in the project root, or fall back to the local Android debug keystore for personal testing.
 
 ## License
 

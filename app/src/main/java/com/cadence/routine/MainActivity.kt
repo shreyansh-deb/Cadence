@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -76,9 +77,18 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cadence.routine.feature.migration.InhabitMigrationRepository
+import com.cadence.routine.feature.migration.InhabitMigrationScreen
+import com.cadence.routine.feature.migration.InhabitMigrationState
+import com.cadence.routine.feature.migration.InhabitMigrationViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import com.cadence.routine.core.alarm.AlarmNotificationHelper
 import com.cadence.routine.core.alarm.CadenceAlarmService
 import com.cadence.routine.core.alarm.FrozenReminderResumer
@@ -300,6 +310,58 @@ private fun CadenceRootApp(
     val updateManager = container.appUpdateManager
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val migrationRepo = remember { InhabitMigrationRepository() }
+    val migrationVm: InhabitMigrationViewModel = viewModel(
+        factory = remember(appContext, container, migrationRepo) {
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return InhabitMigrationViewModel(
+                        fallbackReleaseUrl = migrationRepo.fallbackReleaseUrl,
+                        checkInstalled = { InhabitMigrationRepository.isInhabitInstalled(appContext) },
+                        canInstallPackages = { InhabitMigrationRepository.canRequestPackageInstalls(appContext) },
+                        fetchLatestRelease = { migrationRepo.fetchLatestInhabitRelease() },
+                        downloadApk = { release, onProgress ->
+                            migrationRepo.downloadInhabitApk(appContext, release, onProgress)
+                        },
+                        cleanupPartialDownload = { migrationRepo.cleanupPartialDownload(appContext) },
+                        launchInstaller = { apkFile ->
+                            runCatching {
+                                appContext.startActivity(
+                                    InhabitMigrationRepository.buildInstallApkIntent(appContext, apkFile),
+                                )
+                            }
+                        },
+                        onAutoPauseCadenceReminders = { paused ->
+                            CoroutineScope(Dispatchers.IO).launch {
+                                QuietWindowEvaluator.setManualPauseState(
+                                    context = appContext,
+                                    enabled = paused,
+                                    untilEpochMs = 0L,
+                                    policy = QuietAfterWindowPolicy.DROP,
+                                )
+                                if (paused) {
+                                    val saved = container.cadenceRepository.observeAllHabits().first()
+                                    saved.forEach { container.habitAlarmScheduler.cancelHabit(it.id) }
+                                    runCatching { appContext.stopService(Intent(appContext, CadenceAlarmService::class.java)) }
+                                    FocusShieldService.stop(appContext)
+                                    ReminderFreezeWatcherService.stopWatcherAndClear(appContext)
+                                } else {
+                                    container.habitAlarmScheduler.rescheduleAllActiveHabits()
+                                }
+                            }
+                        },
+                    ) as T
+                }
+            }
+        },
+    )
+    val migrationState by migrationVm.state.collectAsStateWithLifecycle()
+    val migrationRemindersPaused by migrationVm.remindersPaused.collectAsStateWithLifecycle()
+    var showMigrationScreen by rememberSaveable {
+        mutableStateOf(!InhabitMigrationRepository.isInhabitInstalled(appContext))
+    }
+
     var currentDate by remember { mutableStateOf(LocalDate.now()) }
     var highlightedHabitId by remember { mutableStateOf<Long?>(null) }
 
@@ -326,6 +388,7 @@ private fun CadenceRootApp(
                     }
                 }
                 updateManager.recheckInstallPermissionAndAutoLaunch()
+                migrationVm.onResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -543,20 +606,8 @@ private fun CadenceRootApp(
                 activeUpdateRelease = updateManager.openSimulatedUpdateSheet()
                 showUpdateSheet = true
             } else {
-                val existing = pendingUpdateRelease ?: when (val s = updateUiState) {
-                    is UpdateUiState.Available -> s.release
-                    is UpdateUiState.Downloading -> s.release
-                    is UpdateUiState.PermissionRequired -> s.release
-                    is UpdateUiState.ReadyToInstall -> s.release
-                    else -> null
-                }
-                if (existing != null) {
-                    activeUpdateRelease = existing
-                    showUpdateSheet = true
-                } else {
-                    awaitingManualUpdateFeedback = true
-                    updateManager.checkForUpdates(force = true)
-                }
+                showMigrationScreen = true
+                migrationVm.refreshRelease()
             }
         }
         onClearIntentRoute()
@@ -568,49 +619,11 @@ private fun CadenceRootApp(
             showHabitSheet = false
             showRewardsSheet = false
             showUpdateSheet = false
-        } else {
-            updateManager.checkForUpdates(force = false, silentLaunchCheck = true) { available ->
-                activeUpdateRelease = available
-            }
         }
     }
 
     LaunchedEffect(updateUiState) {
         when (val state = updateUiState) {
-            is UpdateUiState.Available -> {
-                activeUpdateRelease = state.release
-                if (awaitingManualUpdateFeedback) {
-                    awaitingManualUpdateFeedback = false
-                    showUpdateSheet = true
-                }
-            }
-
-            is UpdateUiState.PermissionRequired -> {
-                activeUpdateRelease = state.release
-                if (awaitingManualUpdateFeedback) {
-                    awaitingManualUpdateFeedback = false
-                    showUpdateSheet = true
-                }
-            }
-
-            is UpdateUiState.ReadyToInstall -> {
-                activeUpdateRelease = state.release
-                if (awaitingManualUpdateFeedback) {
-                    awaitingManualUpdateFeedback = false
-                    showUpdateSheet = true
-                }
-            }
-
-            is UpdateUiState.UpToDate -> {
-                if (awaitingManualUpdateFeedback) {
-                    awaitingManualUpdateFeedback = false
-                    snackbarData = CadenceSnackbarData(
-                        message = "Cadence v${BuildConfig.VERSION_NAME} is up to date",
-                        icon = Icons.Rounded.Check,
-                    )
-                }
-            }
-
             is UpdateUiState.Error -> {
                 if (awaitingManualUpdateFeedback && !showUpdateSheet) {
                     awaitingManualUpdateFeedback = false
@@ -770,6 +783,12 @@ private fun CadenceRootApp(
                                         }
                                     },
                                     onOpenRewards = { showRewardsSheet = true },
+                                    showMigrationBanner = !showMigrationScreen,
+                                    isInhabitInstalled = migrationState is InhabitMigrationState.Installed,
+                                    onOpenMigration = {
+                                        showMigrationScreen = true
+                                        migrationVm.refreshRelease()
+                                    },
                                     listState = todayListState,
                                     onCycleTheme = {
                                         scope.launch { prefsRepo.cycleThemeMode() }
@@ -1272,21 +1291,12 @@ private fun CadenceRootApp(
                                         scope.launch { prefsRepo.setAutoUpdateNotificationsEnabled(enabled) }
                                     },
                                     onCheckUpdatesNow = {
-                                        awaitingManualUpdateFeedback = true
-                                        updateManager.checkForUpdates(force = true)
+                                        showMigrationScreen = true
+                                        migrationVm.refreshRelease()
                                     },
                                     onOpenUpdateSheet = {
-                                        val release = pendingUpdateRelease ?: when (val s = updateUiState) {
-                                            is UpdateUiState.Available -> s.release
-                                            is UpdateUiState.Downloading -> s.release
-                                            is UpdateUiState.PermissionRequired -> s.release
-                                            is UpdateUiState.ReadyToInstall -> s.release
-                                            else -> null
-                                        }
-                                        if (release != null) {
-                                            activeUpdateRelease = release
-                                            showUpdateSheet = true
-                                        }
+                                        showMigrationScreen = true
+                                        migrationVm.refreshRelease()
                                     },
                                     onSimulateUpdateSheet = {
                                         activeUpdateRelease = updateManager.openSimulatedUpdateSheet()
@@ -1993,6 +2003,48 @@ private fun CadenceRootApp(
                 )
             },
             onDismiss = { showUpdateSheet = false },
+        )
+    }
+
+    if (showMigrationScreen) {
+        BackHandler { showMigrationScreen = false }
+        InhabitMigrationScreen(
+            state = migrationState,
+            remindersPaused = migrationRemindersPaused,
+            soundEngine = soundEngine,
+            onStartDownload = { migrationVm.startDownload() },
+            onCancelDownload = { migrationVm.cancelDownload() },
+            onGrantInstallPermission = {
+                migrationVm.markWaitingForInstallPermission()
+                runCatching {
+                    appContext.startActivity(InhabitMigrationRepository.buildInstallPermissionIntent(appContext))
+                }
+            },
+            onInstallApk = { apkFile -> migrationVm.retryInstallOrRequestPermission(apkFile) },
+            onRetry = { migrationVm.refreshRelease() },
+            onOpenFallbackReleases = { url ->
+                runCatching {
+                    appContext.startActivity(InhabitMigrationRepository.buildOpenUrlIntent(url))
+                }
+            },
+            onOpenInhabit = {
+                val launch = InhabitMigrationRepository.buildOpenInhabitIntent(appContext)
+                if (launch != null) {
+                    runCatching { appContext.startActivity(launch) }
+                } else {
+                    snackbarData = CadenceSnackbarData(
+                        message = "Could not open Inhabit. Try launching it from your home screen.",
+                        icon = Icons.Rounded.NotificationsActive,
+                    )
+                }
+            },
+            onUninstallCadence = {
+                runCatching {
+                    appContext.startActivity(InhabitMigrationRepository.buildUninstallCadenceIntent(appContext))
+                }
+            },
+            onTogglePauseReminders = { paused -> migrationVm.setCadenceRemindersPaused(paused) },
+            onContinueToCadence = { showMigrationScreen = false },
         )
     }
 }

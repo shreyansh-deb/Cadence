@@ -63,6 +63,52 @@ object UpdateNotificationHelper {
         }.getOrDefault(false)
     }
 
+    fun showMoveToInhabitNotification(
+        context: Context,
+        versionName: String,
+    ): Boolean {
+        val appContext = context.applicationContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        val manager = NotificationManagerCompat.from(appContext)
+        if (!manager.areNotificationsEnabled()) return false
+
+        NotificationChannels.ensureCreated(appContext)
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_OPEN_UPDATE_SHEET, true)
+            putExtra(MainActivity.EXTRA_UPDATE_SIMULATED, false)
+        }
+        val tapPendingIntent = PendingIntent.getActivity(
+            appContext,
+            NOTIFICATION_ID,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val text = "Cadence has moved to Inhabit v$versionName. Tap to read the developer note and install."
+        val notification = NotificationCompat.Builder(appContext, NotificationChannels.CHANNEL_UPDATES)
+            .setSmallIcon(R.drawable.ic_cadence_notification)
+            .setContentTitle("Cadence has moved to Inhabit")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(tapPendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        return runCatching {
+            manager.notify(NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
     fun extractFirstChangelogLine(markdownBody: String): String {
         val lines = markdownBody.lineSequence()
             .map { line ->

@@ -34,9 +34,10 @@
 -keep class com.cadence.routine.MainActivity { *; }
 -keep class com.cadence.routine.CadenceApplication { *; }
 
-# Auto-Updater, WorkManager Worker & FileProvider
+# Auto-Updater, Migration, WorkManager Worker & FileProvider
 -keep class com.cadence.routine.core.update.** { *; }
 -keep class com.cadence.routine.feature.update.** { *; }
+-keep class com.cadence.routine.feature.migration.** { *; }
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }

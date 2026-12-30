@@ -120,6 +120,7 @@ import com.cadence.routine.core.designsystem.components.cadenceItemPlacement
 import com.cadence.routine.core.designsystem.components.habitIconFor
 import com.cadence.routine.core.designsystem.components.tactilePressScale
 import com.cadence.routine.core.rewards.RewardsSummary
+import com.cadence.routine.feature.migration.CadenceMigrationBanner
 import com.cadence.routine.data.local.TimeOfDayBucket
 import com.cadence.routine.data.local.FrequencyType
 import com.cadence.routine.data.local.HabitColorTone
@@ -153,6 +154,9 @@ fun TodayScreen(
     heldRemindersCount: Int = 0,
     onResumeManualPause: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
+    showMigrationBanner: Boolean = false,
+    isInhabitInstalled: Boolean = false,
+    onOpenMigration: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     onCycleTheme: () -> Unit,
     onIncrementIntervalHabit: (HabitEntity) -> Unit,
@@ -227,6 +231,19 @@ fun TodayScreen(
                         text = "Today",
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            if (showMigrationBanner) {
+                item(key = "inhabit_migration_banner", contentType = "migration_banner") {
+                    CadenceMigrationBanner(
+                        isInhabitInstalled = isInhabitInstalled,
+                        onSwitchClick = {
+                            soundEngine.playSoftTap()
+                            onOpenMigration()
+                        },
+                        modifier = cadenceItemPlacement(motion.animationsEnabled),
                     )
                 }
             }

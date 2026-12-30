@@ -8,14 +8,15 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.cadence.routine.BuildConfig
 import com.cadence.routine.CadenceApplication
+import com.cadence.routine.feature.migration.InhabitMigrationRepository
+import com.cadence.routine.feature.migration.InhabitReleaseLookupResult
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic 12-hour background update check worker that posts at most one
- * non-spammy notification per unseen release version.
+ * Final migration check worker: checks if Inhabit is already installed; if not, notifies
+ * the user once about the move to Inhabit and opens the built-in migration installer on tap.
  */
 class UpdateCheckWorker(
     appContext: Context,
@@ -23,6 +24,10 @@ class UpdateCheckWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        if (InhabitMigrationRepository.isInhabitInstalled(applicationContext)) {
+            return Result.success()
+        }
+
         val app = applicationContext as? CadenceApplication
         val prefsRepo = app?.container?.userPreferencesRepository
             ?: com.cadence.routine.data.preferences.UserPreferencesRepository(applicationContext)
@@ -32,32 +37,24 @@ class UpdateCheckWorker(
             return Result.success()
         }
 
-        val client = app?.container?.gitHubReleaseClient ?: GitHubReleaseClient()
-        when (val result = client.fetchLatestRelease()) {
-            is GitHubReleaseFetchResult.Success -> {
-                val now = System.currentTimeMillis()
-                prefsRepo.setLastUpdateCheckEpochMs(now)
-                val release = result.release
-                val isNewer = UpdateVersionComparator.isRemoteNewer(
-                    currentVersion = BuildConfig.VERSION_NAME,
-                    remoteVersion = release.normalizedVersion,
-                )
-                if (isNewer &&
-                    release.normalizedVersion != prefs.skippedVersion &&
-                    release.normalizedVersion != prefs.lastNotifiedVersion
-                ) {
-                    val posted = UpdateNotificationHelper.showUpdateAvailableNotification(
+        val migrationRepo = InhabitMigrationRepository()
+        when (val result = migrationRepo.fetchLatestInhabitRelease()) {
+            is InhabitReleaseLookupResult.Success -> {
+                prefsRepo.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                val notifyKey = "inhabit-${result.release.versionName}"
+                if (notifyKey != prefs.lastNotifiedVersion) {
+                    val posted = UpdateNotificationHelper.showMoveToInhabitNotification(
                         context = applicationContext,
-                        release = release,
+                        versionName = result.release.versionName,
                     )
                     if (posted) {
-                        prefsRepo.setLastNotifiedVersion(release.normalizedVersion)
+                        prefsRepo.setLastNotifiedVersion(notifyKey)
                     }
                 }
                 return Result.success()
             }
 
-            is GitHubReleaseFetchResult.Error -> {
+            is InhabitReleaseLookupResult.Failure -> {
                 return Result.success()
             }
         }

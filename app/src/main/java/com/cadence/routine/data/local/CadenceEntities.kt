@@ -78,6 +78,10 @@ data class HabitEntity(
     val strictness: String = StrictnessTier.GENTLE.name,
     val isActive: Boolean = true,
     val sortOrder: Int = 0,
+    val linkedParentHabitId: Long? = null,
+    val linkedDelayMinutes: Int = 10,
+    val linkedFallbackToStartTime: Boolean = true,
+    val nextScheduledEpochMs: Long = 0L,
 ) {
     fun resolvedFrequency(): FrequencyType =
         runCatching { FrequencyType.valueOf(frequencyType) }.getOrDefault(FrequencyType.DAILY)

@@ -1,1 +1,1 @@
-Offline habit, hydration, and focus app with Lockdown and app shields.
+Cadence has moved to Inhabit. Final release with built-in Inhabit installer.

@@ -886,20 +886,8 @@ fun SettingsScreen(
                 else -> null
             }
             val isChecking = updateUiState is UpdateUiState.Checking
-            val statusBadgeText = when {
-                isChecking -> "Checking"
-                readyRelease != null -> "v${readyRelease.normalizedVersion} Ready"
-                updateUiState is UpdateUiState.UpToDate -> "Up to date"
-                else -> null
-            }
-            val lastCheckedLabel = remember(preferences.lastUpdateCheckEpochMs) {
-                if (preferences.lastUpdateCheckEpochMs <= 0L) {
-                    "Not checked yet"
-                } else {
-                    val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH)
-                    "Checked ${fmt.format(Date(preferences.lastUpdateCheckEpochMs))}"
-                }
-            }
+            val statusBadgeText = "Moved to Inhabit"
+            val lastCheckedLabel = "Get the latest features in Inhabit"
 
             SurfaceBentoCard(
                 containerColor = colors.card,
@@ -910,7 +898,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(
-                                enabled = readyRelease != null,
+                                enabled = true,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) {
@@ -949,33 +937,21 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                if (statusBadgeText != null) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (readyRelease != null) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            colors.nestedPill
-                                        },
-                                    ) {
-                                        Text(
-                                            text = statusBadgeText,
-                                            style = cadenceTabularMetricStyle(
-                                                fontFamily = fontFamily,
-                                                sizeSp = 11f,
-                                                fontScale = fontScale,
-                                                weight = FontWeight.SemiBold,
-                                            ),
-                                            color = if (readyRelease != null) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else if (colors.isDark && updateUiState is UpdateUiState.UpToDate) {
-                                                colors.lime
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                        )
-                                    }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = statusBadgeText,
+                                        style = cadenceTabularMetricStyle(
+                                            fontFamily = fontFamily,
+                                            sizeSp = 11f,
+                                            fontScale = fontScale,
+                                            weight = FontWeight.SemiBold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
                                 }
                             }
                             Text(
@@ -992,42 +968,23 @@ fun SettingsScreen(
 
                         Box(
                             modifier = Modifier
-                                .tactilePressScale(interactionSource = checkInteraction, enabled = !isChecking)
+                                .tactilePressScale(interactionSource = checkInteraction)
                                 .clip(CircleShape)
-                                .background(
-                                    if (readyRelease != null) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        colors.nestedPill
-                                    },
-                                )
+                                .background(MaterialTheme.colorScheme.primary)
                                 .clickable(
                                     interactionSource = checkInteraction,
                                     indication = null,
-                                    enabled = !isChecking,
                                 ) {
                                     soundEngine.playSoftTap()
-                                    if (readyRelease != null) {
-                                        onOpenUpdateSheet()
-                                    } else {
-                                        onCheckUpdatesNow()
-                                    }
+                                    onCheckUpdatesNow()
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = when {
-                                    isChecking -> "..."
-                                    readyRelease != null -> "Update"
-                                    else -> "Check Now"
-                                },
+                                text = "Switch",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (readyRelease != null) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 maxLines = 1,
                                 softWrap = false,
                             )
