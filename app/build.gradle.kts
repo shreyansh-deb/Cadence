@@ -64,8 +64,8 @@ android {
         applicationId = "com.cadence.routine"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.1"
+        versionCode = 8
+        versionName = "1.4.2"
 
         buildConfigField("String", "GITHUB_OWNER", "\"${escapeBuildConfig(resolvedGitHubOwner)}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfig(resolvedGitHubRepo)}\"")
@@ -92,6 +92,8 @@ android {
             } else {
                 initWith(getByName("debug"))
             }
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

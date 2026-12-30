@@ -6,17 +6,17 @@
 
 > **Notice:** Cadence has moved to **[Inhabit](https://github.com/shreyansh-deb/Inhabit)** (`com.inhabit.app`). All new features, bug fixes, and future updates live there going forward.
 >
-> This final **Cadence v1.4.1** release includes a built-in one-tap installer to download and install the latest signed Inhabit APK directly, plus a reminder pause switch so you do not get duplicate alarms.
+> This final **Cadence v1.4.2** release includes a built-in one-tap installer to download and install the latest signed Inhabit APK directly, plus a reminder pause switch so you do not get duplicate alarms.
 
 <p align="center">
-  <a href="https://github.com/shreyansh-deb/Inhabit">Go to Inhabit</a> · <a href="https://github.com/shreyansh-deb/Cadence/releases/latest">Final Cadence v1.4.1</a> · Android 8.0+ · <a href="LICENSE">MIT License</a>
+  <a href="https://github.com/shreyansh-deb/Inhabit">Go to Inhabit</a> · <a href="https://github.com/shreyansh-deb/Cadence/releases/latest">Final Cadence v1.4.2</a> · Android 8.0+ · <a href="LICENSE">MIT License</a>
 </p>
 
 ---
 
 ## Moving to Inhabit
 
-1. Update to **Cadence v1.4.1** (from GitHub Releases or Orion Store).
+1. Update to **Cadence v1.4.2** (from GitHub Releases or Orion Store).
 2. Open Cadence to read the note from the developer and tap **Download & Install Inhabit**.
 3. Because the app ID changed (`com.cadence.routine` to `com.inhabit.app`), Inhabit installs as a separate app alongside Cadence.
 4. Once your routines are set up in Inhabit, tap **Open Inhabit** and **Uninstall Cadence** (Cadence also pauses its future reminders once Inhabit is detected).
@@ -33,7 +33,7 @@ What is waiting in [Inhabit](https://github.com/shreyansh-deb/Inhabit): Daily, W
 
 ## Final Release APK
 
-Download the signed `Cadence-v1.4.1-migrate-to-Inhabit.apk` from [GitHub Releases](https://github.com/shreyansh-deb/Cadence/releases/latest) on Android 8.0 through Android 15 (API 26 to 35).
+Download the signed `Cadence-v1.4.2.apk` from [GitHub Releases](https://github.com/shreyansh-deb/Cadence/releases/latest) on Android 8.0 through Android 15 (API 26 to 35).
 
 ### Sideloading on Android 13+: Allow Restricted Settings
 
