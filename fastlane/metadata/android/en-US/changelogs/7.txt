@@ -1,0 +1,5 @@
+Cadence v1.4.1 (Move to Inhabit)
+
+- Fixed the Uninstall Cadence button on Android 9 through 15 by declaring android.permission.REQUEST_DELETE_PACKAGES so the system uninstall dialog opens cleanly.
+- Launches uninstall from the Activity context with an automatic fallback to Android App Info if the system uninstaller cannot be opened directly.
+- Includes the built-in Inhabit installer, developer transfer note, and automatic reminder pause switch.

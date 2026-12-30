@@ -249,7 +249,19 @@ class InhabitMigrationRepository(
 
         fun buildUninstallCadenceIntent(context: Context): Intent =
             Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+
+        fun buildAppInfoIntent(context: Context): Intent =
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}"),
+            ).apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
 
         fun buildOpenUrlIntent(url: String): Intent =

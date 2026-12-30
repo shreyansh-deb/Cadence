@@ -2039,8 +2039,25 @@ private fun CadenceRootApp(
                 }
             },
             onUninstallCadence = {
-                runCatching {
-                    appContext.startActivity(InhabitMigrationRepository.buildUninstallCadenceIntent(appContext))
+                val uninstallIntent = InhabitMigrationRepository.buildUninstallCadenceIntent(context)
+                val launched = runCatching {
+                    context.startActivity(uninstallIntent)
+                }.isSuccess
+                if (!launched) {
+                    val openedSettings = runCatching {
+                        context.startActivity(InhabitMigrationRepository.buildAppInfoIntent(context))
+                    }.isSuccess
+                    if (openedSettings) {
+                        snackbarData = CadenceSnackbarData(
+                            message = "Opening App Info. Tap Uninstall to remove Cadence.",
+                            icon = Icons.Rounded.DeleteOutline,
+                        )
+                    } else {
+                        snackbarData = CadenceSnackbarData(
+                            message = "Open Android Settings -> Apps -> Cadence to uninstall.",
+                            icon = Icons.Rounded.DeleteOutline,
+                        )
+                    }
                 }
             },
             onTogglePauseReminders = { paused -> migrationVm.setCadenceRemindersPaused(paused) },
